@@ -274,17 +274,13 @@ const tagSchema = z
   })
   .passthrough();
 
-// Custom fields as embedded in conversation list/search/detail responses.
-// Unlike the field-definition endpoints (list_mailbox_fields /
-// get_conversation_fields, which have no output schema), the conversation embed
-// omits `type` and instead carries `text` — the human-readable label for the
-// stored `value` (e.g. value "116013" → text "Audio Hijack"). `type` is therefore
-// optional here so real list/search payloads validate; `text` documents the label.
 const customFieldSchema = z
   .object({
     id: z.number().optional(),
     name: z.string(),
     value: z.string(),
+    // The conversation list/search embed omits `type` (only the field-definition
+    // endpoints carry it) and adds `text`, the human-readable label for `value`.
     type: z.string().optional(),
     text: z.string().optional(),
   })
@@ -625,6 +621,10 @@ const conversationStatusOutputSchema = conversationActionOutputSchema.extend({
   status: z.enum(['active', 'pending', 'closed', 'spam']),
 });
 
+const conversationAssigneeOutputSchema = conversationActionOutputSchema.extend({
+  assigneeId: z.number().int().positive().nullable(),
+});
+
 const noteOutputSchema = conversationActionOutputSchema.extend({
   status: z.enum(['active', 'pending', 'closed', 'spam']).optional(),
 });
@@ -762,6 +762,10 @@ export const outputSchemasForTesting = {
   listConversations: listConversationsOutputSchema,
   conversationDetail: conversationDetailOutputSchema,
 };
+
+export function getMcpServerForTesting() {
+  return server;
+}
 
 /** Exposed for tests guarding the thread output schema against over-strict nesting. */
 export function getThreadSchemaForTesting() {
@@ -2088,6 +2092,36 @@ server.registerTool(
     const normalizedStatus = normalizeConversationStatus(status);
     await client.updateConversationStatus(conversationId, normalizedStatus);
     return structuredJsonResult({ success: true, conversationId, status: normalizedStatus });
+  }
+);
+
+rememberTool(
+  'assign_conversation',
+  'Assign or reassign a conversation to a Help Scout user or team by assignee ID, or unassign it.'
+);
+server.registerTool(
+  'assign_conversation',
+  {
+    title: 'Assign Conversation',
+    description:
+      'Assign or reassign a conversation to a Help Scout user or team by assignee ID. Set assigneeId to null to remove the current assignee.',
+    inputSchema: {
+      conversationId: conversationRefSchema,
+      assigneeId: z
+        .number()
+        .int()
+        .positive()
+        .max(Number.MAX_SAFE_INTEGER)
+        .nullable()
+        .describe('Help Scout user or team ID; use null to unassign the conversation'),
+    },
+    outputSchema: conversationAssigneeOutputSchema,
+    annotations: MUTATING_REMOTE_ANNOTATIONS,
+  },
+  async ({ conversationId: conversationRef, assigneeId }) => {
+    const conversationId = await client.resolveConversationId(conversationRef);
+    await client.updateConversationAssignee(conversationId, assigneeId);
+    return structuredJsonResult({ success: true, conversationId, assigneeId });
   }
 );
 

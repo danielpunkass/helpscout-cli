@@ -396,6 +396,36 @@ export function createConversationsCommand(): Command {
     );
 
   cmd
+    .command('assign')
+    .description('Assign or reassign a conversation to a Help Scout user or team')
+    .argument('<id>', 'Conversation ID, or ticket number prefixed with "#" (e.g. "#12345")')
+    .argument('[assigneeId]', 'Help Scout user or team ID')
+    .option('--unassign', 'Remove the current conversation assignee')
+    .action(
+      withErrorHandling(
+        async (id: string, assigneeId: string | undefined, options: { unassign?: boolean }) => {
+          if (Boolean(options.unassign) === (assigneeId !== undefined)) {
+            throw new HelpScoutCliError(
+              options.unassign
+                ? 'Provide either an assignee ID or --unassign, not both'
+                : 'Provide a Help Scout user or team ID, or pass --unassign',
+              400
+            );
+          }
+
+          const targetId = options.unassign ? null : parseIdArg(assigneeId!, 'assignee');
+          const conversationId = await client.resolveConversationId(id);
+          await client.updateConversationAssignee(conversationId, targetId);
+          outputJson({
+            message: targetId === null ? 'Conversation unassigned' : 'Conversation assigned',
+            conversationId,
+            assigneeId: targetId,
+          });
+        }
+      )
+    );
+
+  cmd
     .command('add-tag')
     .description('Add a tag to a conversation')
     .argument('<id>', 'Conversation ID, or ticket number prefixed with "#" (e.g. "#12345")')

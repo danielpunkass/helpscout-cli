@@ -691,6 +691,20 @@ describe('HelpScoutClient', () => {
     );
   });
 
+  it('assigns a conversation to a user or team with the official JSON Patch shape', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await client.updateConversationAssignee(123, 456);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.helpscout.net/v2/conversations/123',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ op: 'replace', path: '/assignTo', value: 456 }),
+      })
+    );
+  });
+
   it('walks v3 customer pages via the _links.next cursor', async () => {
     fetchMock
       .mockResolvedValueOnce(
@@ -1053,6 +1067,20 @@ describe('HelpScoutClient', () => {
 
     expect(customer.conversationCount).toBe(10);
     expect(fetchMock.mock.calls[0][0]).toBe('https://api.helpscout.net/v2/customers/42');
+  });
+
+  it('unassigns a conversation with the official remove operation and no value', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await client.updateConversationAssignee(123, null);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.helpscout.net/v2/conversations/123',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ op: 'remove', path: '/assignTo' }),
+      })
+    );
   });
 
   it('serializes the idiomatic assignee option to the Help Scout wire name', async () => {
