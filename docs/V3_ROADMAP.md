@@ -56,7 +56,7 @@ apply to every code step. **Never push without Chris.**
       a session restart.
 - [x] **5. v3 Slice B — List Customers v3 cursor** — done 6/15 (`d22019d`) as part of the
       full-coverage push: `customers list --v3` + `listAllCustomersV3` cursor-walk.
-- [ ] **6. Upstream issues** · ongoing · independent. #48 filed 6/14; Organizations/user-status
+- [ ] **6. Upstream issues** · ongoing · independent. #48 filed 6/14 (fixed upstream v2.17.1); #56 filed 6/23 (fixed upstream by #74, 2026-10-01); Organizations/user-status
       gauge-interest draft parked **privately in outboard** (not this repo) per Chris 6/15.
 
 ## Beyond the wave — full API coverage + MCP parity (2026-06-15)
@@ -76,7 +76,7 @@ remaining work, not blocked-on-restart):
   `create_note` and `search_conversations` caps have since been exercised in daily use.
   *(Adopted here 2026-08-19 from the outboard inbox, which was cleared; this is now its only home.)*
 - **`outputSchema` / structured-content migration — the headline enhancement.** Measured off a
-  live `tools/list` on 2026-08-19: **172 tools served, 24 declare an `outputSchema`, 148 do not**
+  live `tools/list` on 2026-08-19: **172 tools served, 24 declare an `outputSchema`, 148 do not** (2026-10-01, after v2.19.0: 173 / 25 / 148)
   and still return unstructured `jsonResponse`. (The old "94/109" figure predates the Docs and
   expanded-reports families.) Two riders learned the hard way this month: every added
   `outputSchema` is load-bearing at *registration* time — a wrong dialect unregisters the tool
@@ -95,7 +95,7 @@ remaining work, not blocked-on-restart):
 | [REGISTERTOOL_MIGRATION_PLAN.md](REGISTERTOOL_MIGRATION_PLAN.md) | L | ✅ Done 6/14 (`36f6c35`, pushed) |
 | [HSAPI_V3_ADOPTION_PLAN.md](HSAPI_V3_ADOPTION_PLAN.md) | M | Phase-0 ✅; Slice C ✅ (`34a9648`), Slice A ✅ (`549cd22`); Slice B pending/conditional (#5) |
 | [STREAMING_ATTACHMENTS_PLAN.md](STREAMING_ATTACHMENTS_PLAN.md) | S | Spec only = checklist #2 |
-| [UPSTREAM_ISSUES_PLAN.md](UPSTREAM_ISSUES_PLAN.md) | S | In progress (#48 filed) = checklist #6 |
+| [UPSTREAM_ISSUES_PLAN.md](UPSTREAM_ISSUES_PLAN.md) | S | #48 + #56 fixed upstream; feature batch undrafted = checklist #6 |
 
 ## Parked (not in this wave)
 

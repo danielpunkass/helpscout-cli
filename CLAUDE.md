@@ -24,7 +24,7 @@ bun dist/cli.js <command>        # Run after building
 ```bash
 bun run typecheck    # Type check without emitting files
 bun run lint         # Lint TypeScript files in src/
-bun test             # Run vitest tests
+bun run test         # Run vitest tests (`bun test` is Bun's own runner, not vitest)
 ```
 
 ## Architecture

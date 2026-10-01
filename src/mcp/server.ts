@@ -3549,10 +3549,12 @@ const JSON_SCHEMA_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
  * (`server/mcp.js` calls `toJsonSchemaCompat(obj, { strictUnions, pipeStrategy })`,
  * and `server/zod-json-schema-compat.js` maps a missing target to `'draft-7'`),
  * so under zod 4 every schema goes out labelled draft-07. Hosts validate
- * `outputSchema` with a 2020-12-only validator and reject the *whole tool* at
- * registration time — not the data — which silently removes all 21 tools that
- * declare one. `inputSchema` is mislabelled the same way and only survives
- * because hosts don't currently validate it.
+ * `outputSchema` with a 2020-12-only validator and fail every call to a tool
+ * whose schema is labelled draft-07 — client-side, on the schema rather than the
+ * data — which made all 21 tools that declared one unusable (the tools stay
+ * listed; see modelcontextprotocol/typescript-sdk#2721). `inputSchema` is
+ * mislabelled the same way and only survives because hosts don't currently
+ * validate it.
  *
  * `registerTool` exposes no target option and rejects pre-built JSON Schema
  * ("must be a Zod schema or raw shape"), so the dialect cannot be set at the

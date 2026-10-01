@@ -1,6 +1,9 @@
 # Upstream Issues Batch — Drafting Plan
 
-**Drafted:** 2026-06-12 · **Status:** SPEC — no drafts written yet
+**Drafted:** 2026-06-12 · **Status (2026-10-01):** feature-offer drafts never written; both
+filed bug reports (#48, #56) fixed upstream; no fork-filed issue open. Upstream keeps converging
+on the fork's surface without issues from us (#47, #66, #67, #68), which weakens the case for
+filing *feature* offers. Bug reports are another matter: see "Filed bug reports" below.
 **Size:** Small (writing exercise + staggered posting)
 **Hard rule:** Drafts live in THIS doc until Chris approves each one individually.
 **Never post without explicit confirmation. Issues only — never PRs.**
@@ -21,12 +24,12 @@
 
 | Rank | Feature (fork has it) | Triage story (the framing that lands) |
 |------|----------------------|----------------------------------------|
-| 1 | Update conversation (assignee/status/subject/mailbox) | An agent that triages must be able to route — assignment is the core triage mutation |
-| 2 | Custom fields read/write | Triage = classification; HS custom fields are where classification lives |
-| 3 | Attachments list + download | Agents can't diagnose without the log/file the customer attached |
-| 4 | Snooze/unsnooze | Follow-up scheduling is half of queue management |
-| 5 | Saved-replies list/get (read tier first) | Agents drafting replies should reuse the team's approved language |
-| 6 | Reports | Weakest fit for triage; possibly hold back entirely |
+| 1 | Update conversation (assignee/status/subject/mailbox) | An agent that triages must be able to route — assignment is the core triage mutation · **Assignment SHIPPED upstream as #68 (v2.19.0), with no issue from us; status already existed. Subject/mailbox/customer remain fork-only.** |
+| 2 | Custom fields read/write | Triage = classification; HS custom fields are where classification lives · *not upstream as of 2026-10-01 (26 tools)* |
+| 3 | Attachments list + download | Agents can't diagnose without the log/file the customer attached · **Download SHIPPED upstream (v2.17.0); list/upload/delete remain fork-only.** |
+| 4 | Snooze/unsnooze | Follow-up scheduling is half of queue management · *not upstream as of 2026-10-01* |
+| 5 | Saved-replies list/get (read tier first) | Agents drafting replies should reuse the team's approved language · *not upstream as of 2026-10-01* |
+| 6 | Reports | Weakest fit for triage; possibly hold back entirely · *not upstream as of 2026-10-01* |
 
 ## Drafting rules (per issue)
 
@@ -59,7 +62,12 @@ merge if/when upstream adopts a fix (see Aftercare).
 | Issue | Bug | Fork-side state |
 |-------|-----|-----------------|
 | [#48](https://github.com/stephendolan/helpscout-cli/issues/48) | `draft-reply` 400 — reply omits required `customer` | **FIXED UPSTREAM + MERGED 2026-08-05.** Filed 6/14, closed 7/24 by `4a00579` (author: Simo Elalj, an outside contributor — not the maintainer), shipped in `v2.17.1`. Adopted verbatim in `b6eca0a`, with upstream's regression test hand-carried out of the merge commit `6d0f577` (it ships there, not in `4a00579`). Fork duplicate dropped: none existed to drop. |
-| [#56](https://github.com/stephendolan/helpscout-cli/issues/56) | MCP output validation: `customFields[].type` required but list/search embed omits it | Fix carried on `main` (`20d18fe`, 2026-06-23): `type`→optional + `text` declared + regression test in `src/mcp/server.test.ts`. Distinct failure mode from upstream's #50 passthrough sweep (missing required field, not an extra unknown one). Drop on upstream adoption |
+| [#56](https://github.com/stephendolan/helpscout-cli/issues/56) | MCP output validation: `customFields[].type` required but list/search embed omits it | **FIXED UPSTREAM + MERGED 2026-10-01.** Filed 6/23, closed 10/1 by PR #74 (`99f3902`, maintainer-merged), which landed *after* tag v2.19.0, so it is in no release yet. Zod schema identical to our `20d18fe`; upstream also made the TS `CustomField` interface `type?`/`text?`, which we never did. Adopted in `5ca0601`: `customFieldSchema` is byte-identical to upstream's, and **our `20d18fe` regression test was dropped**: upstream's four end-to-end tests cover it, and its fixture held real customer data (still in public history at `20d18fe`). |
+
+*Not ours, for the record:* [#73](https://github.com/stephendolan/helpscout-cli/issues/73)
+(2026-09-25, a third party) reported the #48 draft-reply 400 again, then closed it as filed in the
+wrong repo. Traced 2026-10-01: it describes pre-v2.17.1 code. Every reply and draft path sends
+`customer` on both `upstream/main` and the fork, so there was nothing to fix.
 
 ### #48 history — correcting the "local fix was reverted" note
 

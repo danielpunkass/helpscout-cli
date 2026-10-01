@@ -1,7 +1,7 @@
 # Help Scout CLI Coverage Matrix
 
 **Goal:** full Help Scout **Mailbox API** (Inbox API 2.0) **and Docs API** coverage via the `helpscout` CLI.
-**Last updated:** 2026-07-14. Endpoint groups verified against developer.helpscout.com.
+**Last updated:** 2026-10-01 (v2.19.0 merge). Endpoint groups verified against developer.helpscout.com.
 
 Legend: ✅ covered · ◑ partial · ⬜ not yet · ⏸ parked (intentional)
 
@@ -10,6 +10,11 @@ Legend: ✅ covered · ◑ partial · ⬜ not yet · ⏸ parked (intentional)
 
 ## Conversations
 - ✅ list, view (+`--v3`), create, update, delete
+- ✅ **assign / unassign** (adopted from upstream #68, v2.19.0, 2026-10-01): CLI `conversations
+  assign <id> [assigneeId] | --unassign`; MCP `assign_conversation` (`assigneeId` a user or team
+  id, `null` to unassign). The fork's broader `conversations update --assignee` /
+  `update_conversation` (also status, subject, customer and mailbox) stays; both send the same
+  PATCH `/assignTo` op.
 - ✅ list filters: mailbox, status, tag, **assignee (`assignedTo` → HS's snake_case `assigned_to`)**,
   sort, date range; `conversations list --all` and `search_conversations` page through the
   full filtered set (assignee filter included)
@@ -26,11 +31,13 @@ Legend: ✅ covered · ◑ partial · ⬜ not yet · ⏸ parked (intentional)
   `Resource-ID` header and **verify the written draft** by re-reading the thread, comparing
   bodies after HTML/whitespace normalization. `upsert` updates the sole active draft, creates
   when none exists, and **refuses (409) when several are active** rather than guessing. Only
-  threads that are `type: message`, `state: draft`, `status: active` qualify, so the never-send
-  boundary holds. Creation still carries the fork's primary-customer resolution (our upstream
-  issue #48). ⚠️ **Owed:** the ×3 user-attribution gap — `create_draft_reply`,
-  `create_draft_conversation`, and `upsert_draft_reply` accept `user` at the client layer but the
-  MCP handlers never pass it, so drafts are attributed to the OAuth app identity.
+  threads that are `type: message` and `state: draft` qualify, so the never-send boundary holds.
+  `state` is the lifecycle field; thread `status` is **not** checked, because it does not track
+  draft lifecycle (UPSTREAM_SYNC "do not restore", `70d65ad`; upstream still checks it).
+  Creation still carries the fork's primary-customer resolution (our upstream issue #48). The
+  MCP draft handlers don't forward `user`, which is not a misattribution: writes made with this
+  token are attributed to its real user (UPSTREAM_SYNC "Attribution finding", `8844ea4`), and
+  `user` is only an override.
 - Threads scheduling: ✅ **schedule-thread / publish-schedule / unschedule-thread**
 - ✅ attachments: list, attachment-download (via `/file` with base64 fallback on 404/410; note
   neither leg actually streams — both buffer via `arrayBuffer()`, the win is escaping the base64
@@ -59,9 +66,6 @@ Legend: ✅ covered · ◑ partial · ⬜ not yet · ⏸ parked (intentional)
 ## Users
 - ✅ list, view, me (resource owner — confirmed == /users/me), **create, delete**
 - ⏸ status: list / get / set (speculative rotation/coverage tooling — left for upstream)
-
-## System Users
-- ✅ list, view (v3)
 
 ## Ratings
 - ✅ view (Get Satisfaction Rating, GET /v2/ratings/{id})
@@ -169,8 +173,10 @@ upstream has no Docs support.
   webhooks, system-users, customer sub-resources + extras, mailbox folders/routing,
   threads (create/source/schedule), users create/delete, ratings, and the 26 expanded
   reports. All use the registerTool idiom with read-only/mutating/destructive annotations;
-  the registry-parity test guards `search_tools` discovery. MCP server now serves **169
-  tools** (133 Mailbox + 36 Docs), verified live via `tools/list` on 2026-08-05.
+  the registry-parity test guards `search_tools` discovery. MCP server now serves **173
+  tools** (137 Mailbox + 36 Docs), 25 of which declare an `outputSchema`, verified live via
+  `tools/list` on 2026-10-01 (169 on 2026-08-05; 172 after the v2.18.3 merge; +1
+  `assign_conversation` from v2.19.0).
 - **`download_attachment` added 2026-08-05** (adopted from upstream `770d234` in the v2.17.1
   merge). This supersedes the prior note that attachment download was "not exposed via MCP" —
   it now is. It is the only attachment tool that **writes a file to the local filesystem**

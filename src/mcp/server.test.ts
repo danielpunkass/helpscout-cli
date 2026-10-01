@@ -384,9 +384,9 @@ describe('Help Scout MCP server helpers', () => {
 // Locks the JSON Schema dialect regression that zod 4 introduced with the
 // upstream v2.17.1 merge. The SDK converts our schemas without passing a
 // target, so zod 4 labelled every one draft-07; MCP hosts validate outputSchema
-// with a 2020-12-only validator and reject the whole tool at registration time,
-// which took out all 21 tools declaring one ("Tool 'search_conversations' has
-// an invalid outputSchema: JSON Schema declares an unsupported dialect").
+// with a 2020-12-only validator and fail every call to such a tool client-side,
+// which made all 21 tools declaring one unusable ("Tool 'search_conversations'
+// has an invalid outputSchema: JSON Schema declares an unsupported dialect").
 // A rebuild does not fix this — it is an emission defect, not stale output.
 describe('emitted JSON Schema dialect', () => {
   const DIALECT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';

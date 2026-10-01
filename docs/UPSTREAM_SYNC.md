@@ -10,21 +10,25 @@ place to rot instead of several.
 - **Issue-level detail (open upstream issues + fork-side state):** [`UPSTREAM_ISSUES_PLAN.md`](UPSTREAM_ISSUES_PLAN.md)
 - **Tool inventory / API coverage (source of truth):** [`API_COVERAGE.md`](API_COVERAGE.md)
 
-## Current state (verified 2026-08-19, post-2.18.3-merge)
+## Current state (verified 2026-10-01, post-v2.19.0-merge)
+
+*Written in the docs commit that follows the fast-forward to `main`, not on the merge branch: the
+2026-08-19 table was written on the branch and was stale as soon as it landed.*
 
 | | |
 |---|---|
-| Fork HEAD | `e5975fc` — **on branch `merge/upstream-2.18.3`, not yet on `main`** (the v2.18.3 merge; 5 commits ahead of `main`) |
-| `main` | **`caea65e`** — the v2.17.1 line LANDED 2026-08-19 via `git merge --ff-only merge/upstream-2.17.1` (banked `eef175b` scope filters, `111dedd` schema dialect, `fa8f59b` subject-less conversations). The 2.18.3 branch lands the same way: `git merge --ff-only merge/upstream-2.18.3`. |
-| `package.json` version | `2.18.3` (tracks upstream's number; cosmetic) |
-| vs `upstream/main` (`dd4b7a5`, tag `v2.18.3`) | **0 behind, 80 ahead** on `merge/upstream-2.18.3` |
-| Push state | `main` is **16 ahead of `origin/main`** and `merge/upstream-2.18.3` is local-only — **Chris pushes manually; never push without his say-so** |
-| Rollback | tag `pre-upstream-2.18.3` + branch `backup/pre-merge-2.18.3`, both at `caea65e` (pre-2.18.3 `main`). Older: tag `pre-upstream-2.17.1` + branch `backup/pre-merge-2.17.1` at `ad6f9bb`. These are the *only* rollback points — none of this is on the remote. |
+| `main` | The v2.19.0 merge **`5ca0601`**, landed 2026-10-01 via `git merge --ff-only merge/upstream-2.19.0`, plus this ledger commit. Built and live: `dist/` is `main` (the CLI immediately; each MCP host on its next restart). |
+| `package.json` version | `2.19.0` (tracks upstream's number; cosmetic). The tree also carries #71 and #74, which upstream merged *after* tagging v2.19.0, so it matches no upstream release exactly. |
+| vs `upstream/main` (`99f3902`) | **0 behind, 88 ahead**; merge base `99f3902`. |
+| Push state | `main` is **6 ahead of `origin/main`** (`6f4dafb`): upstream's 4 commits, the merge, and this ledger commit. **Chris pushes manually; never push without his say-so.** |
+| Rollback | tag `pre-upstream-2.19.0` + branch `backup/pre-merge-2.19.0`, both at `6f4dafb` (also `origin/main`, so the remote is a rollback point too). Rolling back the code is not enough: also run `bun install --frozen-lockfile` (restores keyring 1.3.0 and vitest 4.1.10) and `bun run build`. A copy of the pre-merge `dist/` was kept in the session scratchpad, which does not survive a restart. |
+| Local-only refs | branches `merge/upstream-2.17.1` (`caea65e`), `merge/upstream-2.18.3` (`3a784d5`), `merge/upstream-2.19.0` (`5ca0601`), `backup/pre-merge-2.17.1` / `-2.18.3` / `-2.19.0`; tags `pre-upstream-2.17.1` / `-2.18.3` / `-2.19.0`. Every one is merged into `main`, so `git branch -d` is safe on Chris's OK. |
 
 ## Merge history (recent)
 
 | Merged | Upstream point | Fork commit | Notes |
 |--------|----------------|-------------|-------|
+| 2026-10-01 | `upstream/main` @ `99f3902` (tag `v2.19.0` + 2 unreleased: #71, #74) | `5ca0601` | All 4 commits taken. **ADOPTED #74**, which closes our #56: `customFieldSchema` is now byte-identical to upstream's, and the fork's `20d18fe` regression test was **dropped**, because upstream's four end-to-end tests cover it and its fixture held real customer data (still in public history at `20d18fe`). **ADOPTED #68** (`conversations assign`, MCP `assign_conversation`, `updateConversationAssignee`, stricter `parseIdArg`) beside the fork's broader `update` / `update_conversation`; both send the same PATCH `/assignTo` op. **#71**: `@napi-rs/keyring` 1.3.0 -> 2.0.0, verified against the real Keychain (below), and vitest 4.1.10 -> 5.0.0. `bun.lock` taken as auto-merged (upstream's lock plus our `mime-types` lines; `--frozen-lockfile` passes, install leaves it unchanged). 6 conflict hunks / 3 files, plus **3 silent breakages** fixed (recurrence check below). Gates: baseline at `6f4dafb` 163/163 under vitest 4; merged **181/181** under vitest 5 (-1 dropped, +19 upstream); typecheck 0, lint 0, format at the pre-existing 12; build OK. Beyond gates: literal `registerTool` names 110 -> 111 (only `+assign_conversation`, zero lost, no duplicates); real-stdio `tools/list` = **173 tools**, all **25** `outputSchema`s labelled 2020-12 and compiling under Ajv2020; live read-only `get_conversation` (subject-less #188422, type-less custom fields), `search_conversations` and `list_draft_replies` validate under Ajv2020; Keychain auth with the env fallbacks unset passes on keyring 2.0.0. |
 | 2026-08-19 | `upstream/main` @ `dd4b7a5` (tag `v2.18.3`) | `e5975fc` | All 4 commits taken. **ADOPTED #64/#65** (draft lifecycle: list/update/upsert + normalized post-write verification). **KEPT FORK for #66/#67** — upstream independently reimplemented the fork's `assigned_to` fix and its query-wire-contract idea; ours is broader (reusable per-endpoint specs + off-spec drop-and-warn), and upstream's 3 assignee tests were adopted anyway and pass against it. 11 conflict hunks / 6 files. Resolving `api-client.ts` hunk 5 as ours also removed a duplicate `listUsers` (hazard 1 recurrence). Gates: typecheck 0, lint 0, **158/158** (was 130), build OK. Beyond gates: real-stdio `tools/list` = 172 tools, all 2020-12, registered tools **110 -> 113 with zero lost** (literal `registerTool('name'` calls; the Docs and expanded-reports families register by loop over `tool.name`, so the served total is 172 — a set-diff across the merge confirmed zero fork tools dropped either way); live-verified subject-less search, the `assignedTo` filter, and `list_draft_replies`. |
 | 2026-08-05 | `upstream/main` @ `6d0f577` (tag `v2.17.1`) | `b6eca0a` (+ `c0f673e`) | All 7 commits taken. **zod 3.25.76 → 4.4.3** and **TypeScript 6 → 7** both land here; TS 7 split into its own commit (`c0f673e`) so a red typecheck would have one cause. Draft-reply customer fix closes our own #48. Attachment download adopted (see below). Gates: typecheck 0, lint 0, **123/123** tests (was 110), build OK. Conflicts: bun.lock (regenerated), package.json (hand-assembled), `conversations.ts`, `api-client.test.ts`, `mcp/server.ts`. **Two files merged *silently* and needed hand-fixing — see "Merge hazards proven real" below.** |
 | 2026-07-08 | `upstream/main` @ `dc1b7a6` (#58 dep bumps) | `bfe0d84` | commander 15 + html-to-text 10 + TS 6 adopted (typecheck / 89 tests / build all green); zod held at 3.x by upstream itself; kept fork's `mime-types`. Conflicts: package.json (adjacent adds) + bun.lock (regenerated) |
@@ -34,9 +38,22 @@ place to rot instead of several.
 
 ## Pending upstream (newer than what we've merged)
 
-*(nothing — `upstream/main` @ `dd4b7a5` (tag `v2.18.3`) is fully merged as of 2026-08-19)*
+*(nothing — `upstream/main` @ `99f3902` (tag `v2.19.0` + #71, #74) is fully merged as of 2026-10-01)*
+
+### Credential store: `@napi-rs/keyring` 2.0.0 verified (2026-10-01)
+
+A major bump on the library that holds the app id/secret, and `src/lib/auth.ts` wraps every
+keyring call in `try/catch → null`, so a broken read would not crash: the CLI would silently act
+logged out. Checked against the real macOS Keychain before landing: 2.0.0 reads all four existing
+`helpscout-cli` items byte-identically to 1.3.0 (compared by hash, no values printed), and a
+throwaway item round-tripped write, overwrite and delete across both versions in both directions
+(same item, no duplicate). Upstream's #71 did not touch `auth.ts`, and did not need to.
 
 ### What the v2.18.x round taught us — the convergence pattern is now the norm
+
+**v2.19.0 repeated it twice:** #68 is upstream's own version of the fork's `update --assignee`
+(our feature-offer candidate 1, never filed), and #74 is our #56 fixed with a byte-identical
+schema. Both were reconciliations, not imports.
 
 Two of those four commits (#66, #67) were upstream **independently arriving at fixes the fork
 already had**, with no issue filed by us on either. Combined with the #47 precedent, treat this
@@ -71,7 +88,16 @@ the API is true.
 
 ### Open items found by the post-merge review
 
+**Attribution finding (2026-08-19, `8844ea4`)**, referenced below: writes made with this
+tool's `client_credentials` token are attributed to the token's real user, not an app identity.
+`/users/me` returns user 320911, API calls advance that user's `lastVisit`, and a note written by
+this tool carries `createdBy` 320911. So `user` on a draft/reply write is an *override*, not a
+repair. Not proven for draft replies specifically, because the decisive test is a draft write,
+and Help Scout gives no way to delete one.
+
 Four of the six were closed 2026-08-19 (`afc320f`, plus `70d65ad` for the `status` guard).
+Re-checked at the v2.19.0 merge (2026-10-01): the two open rows below are unchanged on both
+sides.
 
 | Item | Status |
 |---|---|
@@ -82,10 +108,23 @@ Four of the six were closed 2026-08-19 (`afc320f`, plus `70d65ad` for the `statu
 | `--user` accepted but ignored when a draft already exists | ⏳ **OPEN, and lower stakes than it looked.** `upsertDraftReply` forwards `user` only on the create branch, so on update the flag silently does nothing. Given the attribution finding above it is an *override* being ignored, not a misattribution. Either warn, or drop the option from the update path. |
 | `createDraftConversation` creates without post-write verification | ⏳ **OPEN, and narrower than reported.** It does validate the `Location` header and throws if it cannot parse an id; what it lacks is `createDraftReply`'s re-read confirming the draft body landed. Worth adding for symmetry, but note the failure mode to avoid: a verification throw must not imply the conversation was *not* created. |
 
-Unmerged upstream **branches** exist but none are on `main`, so a wholesale merge ignores them:
-`chore/zod-v4-compat-pin`, `chore/typescript-7-lockfile`, `feat/attachment-download`,
-`fix/mcp-passthrough-output-schemas`, several `boris/*` and dependabot branches.
-Two are already superseded and can be ignored permanently:
+Unmerged upstream **branches** (`git branch -r --no-merged upstream/main`, re-derived
+2026-10-01). A wholesale merge ignores all of them, and **none is worth watching**:
+
+- **Tree-identical to a commit on `upstream/main`** (squash-merged or re-applied):
+  `claude/confident-dijkstra-b7q1z4` = `99f3902` (#74); `dependabot-lockfile-fix-pr70` and
+  `deps/fix-lockfile-pr-70` (PR #72, closed as a duplicate) = `1fe99c8` (#71);
+  `fix/mcp-passthrough-output-schemas` = `46f1fc9` (#50); `stephen-codex/draft-reply-lifecycle`
+  = `4376087` (#64); `stephen-codex/fix-assignee-filter` = `3d22f99` (#66);
+  `stephen-codex/harden-query-contracts` = `dd4b7a5` (#67); `release-v2.5.0` = `4a99bef`;
+  `chore/typescript-7-lockfile` = `47f5913`.
+- **Abandoned dependency bumps, superseded:** `boris/safe-non-zod-deps` (PR #53, closed unmerged
+  2026-09-29; commander 15 and html-to-text 10, which the fork took on 2026-07-08 via #58),
+  `boris/dependabot-html-zod-ts6` (PR #49), and `chore/zod-v4-compat-pin` (below).
+- `feat/attachment-download` is no longer unmerged: it is an ancestor of `upstream/main` via
+  `6d0f577` (see the correction below).
+
+The two older entries, kept for their reasoning:
 
 - `chore/typescript-7-lockfile` (`297c76c`) — byte-identical to what landed as `47f5913`
   (same patch-id, same tree, same parent).
@@ -145,6 +184,14 @@ test would have caught them. Check for recurrences on every future sync:
    `src/mcp/server.test.ts` locks both the emitted dialect (end-to-end over an in-memory transport)
    and the equivalence that makes relabelling — rather than re-converting — sound.
 
+   **Correction (2026-10-01): "rejected at registration … the tool disappeared" overstates the
+   phase.** Per [modelcontextprotocol/typescript-sdk#2721](https://github.com/modelcontextprotocol/typescript-sdk/issues/2721)
+   (open; confirmed in Claude Code and Claude Desktop, still present in SDK 1.31.0), the tools stay
+   listed and every *call* fails client-side with "Tool '<name>' has an invalid outputSchema: JSON
+   Schema declares an unsupported dialect …", before reaching the server. Only `outputSchema` trips
+   it; a draft-07 `inputSchema` alone does not. The fix and the lock are unchanged. Practical
+   consequence: seeing a tool in `tools/list` proves nothing about whether it can be called.
+
 ### Recurrence check, 2026-08-19 (v2.18.3 merge)
 
 - **Hazard 1 RECURRED, in a new disguise.** Upstream's `listUsers` (rewritten by #67) collided
@@ -163,6 +210,39 @@ test would have caught them. Check for recurrences on every future sync:
   `git show <pre>:src/mcp/server.ts` vs the merged file, extracting
   `server.registerTool('<name>'`, proved 110 -> 113 with **zero lost**. Cheap, and the only
   direct evidence that a conflict resolution in a 2,000-line tool file dropped nothing.
+  *(Count correction, 2026-10-01: 110 -> 113 counted every `registerTool(` occurrence, including
+  3 loop sites that register by `tool.name`. By literal name it was **107 -> 110**. The delta and
+  "zero lost" stand. Pinned extractor, which reads across line breaks:*
+  `git show <ref>:src/mcp/server.ts | perl -0777 -ne 'my @m=/registerTool\(\s*\x27([a-z_0-9]+)\x27/g; my %c; $c{$_}++ for @m; print scalar(@m), " dups=", scalar(grep {$c{$_}>1} keys %c), "\n"'`*)*
+
+### Recurrence check, 2026-10-01 (v2.19.0 merge)
+
+- **Hazard 1 RECURRED as signature drift: an auto-merged upstream *caller* of a method whose
+  signature the fork changed.** The fork's `updateConversation` takes an *array* of patch ops
+  (`8937fd4`); #68's new `updateConversationAssignee` passed one object. tsup/esbuild built it
+  without complaint, and at runtime `for...of` throws, so **every** `conversations assign` and
+  `assign_conversation` would have failed. Upstream's CLI and MCP tests mock the method and
+  stayed green; only `bun run typecheck` and upstream's two api-client assign tests see it.
+  Not new: the v2.15.0 merge (`45df349`) hand-fixed the same drift for
+  `updateConversationStatus`, unrecorded until now. **On every sync, grep the merged tree for
+  upstream calls to `updateConversation(` and any other fork-modified signature.** Same
+  merge: a duplicate `import { HelpScoutCliError }` in `conversations.ts` (tsc TS2300; tsup
+  accepts it).
+- **Hazard 2 did NOT recur.** `assign` is a new sibling name; the built binary loads and
+  `conversations --help` lists no duplicates.
+- **Hazard 3 held**, and was nearly bypassed by a new one (below). Real-stdio `tools/list`: 173
+  tools, all 25 `outputSchema`s labelled 2020-12.
+- **NEW hazard 4: test-harness double connect.** #68 added a file-level `beforeAll` in
+  `src/mcp/server.test.ts` that raw-connects the singleton MCP server
+  (`getMcpServerForTesting().connect(...)`). The fork's dialect lock then called
+  `connectMcpServer` on the same server and threw "Already connected to a transport", so the
+  hazard-3 guard failed. Confirmed failing under vitest 5 before the fix (180/181). Fixed by
+  routing the shared connection through `connectMcpServer` (the production path that applies
+  `retargetSchemaDialect`) and having the dialect test reuse it, so a future raw connect fails
+  the dialect assertion instead of skipping the wrapper. **If upstream's tests ever connect the
+  server another way, merge them through `connectMcpServer`.**
+- Tool-name diff (pinned extractor): **110 -> 111**, only `+assign_conversation`, zero lost, no
+  duplicates; `rememberTool('assign_conversation'` present, so `search_tools` parity holds.
 
 ## Watch list (convergence / messy future merges)
 
@@ -208,6 +288,15 @@ test would have caught them. Check for recurrences on every future sync:
   `inputSchema.additionalProperties` to shape sampling — the one place advertising it could have
   real teeth. And no real near-miss has ever been *observed* on this server; there is no telemetry
   that would have caught one, so "never happened" and "never noticed" are not distinguishable.
+- **Assignment (#68, v2.19.0).** Upstream's dedicated `assign_conversation` / `conversations
+  assign` (`null` / `--unassign` to clear) now sit beside the fork's broader `update_conversation`
+  / `conversations update --assignee` (`"none"` to clear; also status, subject, customer and
+  mailbox in one call). Keep both. If upstream ever grows a general update tool, resolve toward
+  the fork's and check the skills that call `update_conversation`. Fork-side follow-ups, not
+  done in the merge: `assign_conversation`'s `assigneeId` is a plain `z.number()`, unlike the
+  fork's coerce-numbers convention (`ca760df`); a coercing version must keep `null` first
+  (`z.coerce.number()` turns `null` into `0`). The fork's `update --assignee` could also reuse
+  `parseIdArg` + `updateConversationAssignee`.
 - **#47 "expose full HelpScout triage tools"** (already in `upstream/main`, merged here) —
   upstream is independently rebuilding the fork's triage surface. Future overlaps land here;
   resolve toward the broader/fork implementation per the wholesale-merge stance.
@@ -218,9 +307,15 @@ test would have caught them. Check for recurrences on every future sync:
 global binary changed). MCP changes additionally need a Claude Code session restart to take
 effect. Update the outboard `TESTING.md` (`context/tools/`) when commands change.
 
-`bun run format:check` is **not** part of this gate and currently reports 11 pre-existing errors
-across 11 files on a clean tree — the repo has never been biome-formatted. Compare counts before
-and after a change rather than reading a non-zero exit as your own regression.
+**`bun run test` (vitest) is the gate; `bun test` is not.** `bun test` runs Bun's own runner,
+which maps `vitest` imports onto `bun:test` and never loads the vitest package. Upstream's CI
+(`ci.yml`, `release.yml`) runs `bun test`, so **an upstream green says nothing about vitest**: #71
+moved vitest 4 -> 5 on a `bun test` run alone. The fork's first real vitest 5 run was this merge's
+rehearsal (181/181). Run `bun run vitest run` for a single non-watch pass.
+
+`bun run format:check` is **not** part of this gate and currently reports 12 pre-existing errors
+(11 at the 2026-08-19 count) on a clean tree — the repo has never been biome-formatted. Compare
+counts before and after a change rather than reading a non-zero exit as your own regression.
 
 **These gates cannot see host-side tool rejection.** Hazard 3 above passed typecheck, lint, tests,
 and build while 21 MCP tools were unusable, because the host — not the server — rejects a tool
