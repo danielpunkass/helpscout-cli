@@ -26,10 +26,12 @@ PATH; the commands are identical.
 Check first — every data command fails without credentials:
 
 ```bash
-helpscout auth status     # {"authenticated": true, "configured": true} when ready
+helpscout auth status     # {"authenticated": true, ...} when ready
 ```
 
-If not configured, the user must create an OAuth app at Help Scout > Your Profile > My Apps,
+`authenticated: true` is what matters. `configured` only reports whether the app ID and secret
+could be read from the keychain, and it can be `false` while every command works. Don't stop on
+it. If `authenticated` is false, the user must create an OAuth app at Help Scout > Your Profile > My Apps,
 then run `helpscout auth login --app-id ID --app-secret SECRET`. Do not invent credentials.
 `HELPSCOUT_APP_ID` / `HELPSCOUT_APP_SECRET` / `HELPSCOUT_MAILBOX_ID` are honored as an
 alternative.
@@ -67,7 +69,8 @@ conversation with that ticket number exists, the error carries a `hint` that nam
 
 To look a number up through a list, use `--status all`. `conversations list` defaults to
 active conversations, so a lookup without it silently misses anything closed. A list with no
-matches prints just `{}`. An empty object means "not found", not "command failed".
+matches prints just `{}` (with `--all`, `{"count":0}`). Either means "not found", not "command
+failed".
 
 ## Common workflows
 
@@ -127,6 +130,40 @@ Results are paged with a cursor. A response that has more results carries `nextC
 it back with `--cursor <value>` for the next page, or use `--all` to fetch every page (on
 `customers list`, combine with `--max N`). There are no page numbers. `customers list` covers
 every inbox, is always newest first, and takes no `--mailbox` or sort flags.
+
+Further rules:
+
+- **Statuses.** `--status all` includes spam. Use `--status open` (active plus pending) or name
+  the statuses when spam should be left out.
+- **No stemming.** `refund` does not match `refunds` or `refunded`. List each form:
+  `-q '(refund OR refunds OR refunded)'`.
+- **Dates.** Both bounds of the date flags are inclusive. A plain date such as `2026-12-01`
+  means midnight in the machine's local time zone. Pass a full timestamp with `Z` when UTC
+  matters.
+- **Body text.** `body:` matches any thread in the conversation, staff replies included, so a
+  hit does not prove the customer wrote the phrase. Read the threads to confirm.
+
+### Lookup recipes
+
+```bash
+# A customer's conversations: find the customer, then search by contactId
+helpscout customers list -q 'lastName:Smith'                      # → id 563886637
+helpscout conversations list --status all -q 'contactId:563886637'
+
+# Everything from a company when all you have is its domain. Customer search cannot
+# match a domain, but a bare-word conversation search can find its text in a message.
+helpscout conversations list --status all -q 'example.com' -f id,number,primaryCustomer
+helpscout customers view <primaryCustomer.id>                     # → organizationId
+helpscout conversations list --status all -q 'companyId:<organizationId>'
+
+# "Assigned to me": filters take a numeric user id, not "me"
+helpscout users me -f id                                          # → 617709
+helpscout conversations list --status active --assigned-to 617709
+```
+
+A conversation with no assignee has no `assignee` key at all, so `-f ...,assignee` prints
+nothing for it. A customer's `conversationCount` can read 0 even when they have a conversation
+(seen when that conversation was spam), so search by `contactId` rather than trusting the count.
 
 ## Investigating customer-supplied files
 
