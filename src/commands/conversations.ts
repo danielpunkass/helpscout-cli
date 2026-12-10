@@ -13,7 +13,6 @@ import {
 } from '../lib/attachment-download.js';
 import { outputJson, htmlToPlainText, buildName } from '../lib/output.js';
 import { withErrorHandling, requireConfirmation, parseIdArg } from '../lib/command-utils.js';
-import { buildDateQuery } from '../lib/dates.js';
 import { normalizeConversationStatus } from '../lib/conversation-status.js';
 import type { Conversation, DraftConversationStatus, Thread } from '../types/index.js';
 
@@ -140,24 +139,24 @@ export function createConversationsCommand(): Command {
   cmd
     .command('list')
     .description('List conversations')
-    .option('-m, --mailbox <id>', 'Filter by mailbox ID')
-    .option('-s, --status <status>', 'Filter by status (active, all, closed, open, pending, spam)')
+    .option('-m, --mailbox <id>', 'Filter by mailbox (inbox) ID; comma-separate for several')
+    .option(
+      '-s, --status <status>',
+      'Filter by status (active, all, closed, open, pending, spam; default active)'
+    )
     .option('-t, --tag <tags>', 'Filter by tag(s), comma-separated')
     .option('--assigned-to <id>', 'Filter by assignee user or team ID')
     .option('--created-since <date>', 'Show conversations created after this date')
     .option('--created-before <date>', 'Show conversations created before this date')
     .option('--modified-since <date>', 'Show conversations modified after this date')
     .option('--modified-before <date>', 'Show conversations modified before this date')
-    .option(
-      '--sort-field <field>',
-      'Sort by field (createdAt, modifiedAt, number, status, subject)'
-    )
+    .option('--sort-field <field>', 'Sort by field (createdAt, modifiedAt, number, waitingSince)')
     .option('--sort-order <order>', 'Sort order (asc, desc)')
-    .option('--page <number>', 'Page number')
+    .option('--cursor <cursor>', 'Page cursor: the nextCursor value from the previous page')
     .option('--embed <resources>', 'Embed resources (threads)')
     .option(
       '-q, --query <query>',
-      'Advanced search query (see https://docs.helpscout.com/article/47-search-filters-with-operators)'
+      'Search query in Help Scout v3 syntax (field:value, e.g. subject:refund, email:a@b.com, tag:billing). Bare words search subject and body.'
     )
     .option('--summary', 'Output aggregated summary instead of full conversation list')
     .option('--all', 'Fetch every matching conversation across all pages (respects filters)')
@@ -174,29 +173,29 @@ export function createConversationsCommand(): Command {
           modifiedBefore?: string;
           sortField?: string;
           sortOrder?: string;
-          page?: string;
+          cursor?: string;
           embed?: string;
           query?: string;
           summary?: boolean;
           all?: boolean;
         }) => {
-          const query = buildDateQuery(
-            {
-              createdSince: options.createdSince,
-              createdBefore: options.createdBefore,
-              modifiedSince: options.modifiedSince,
-              modifiedBefore: options.modifiedBefore,
-            },
-            options.query
-          );
+          const filters = {
+            mailbox: options.mailbox,
+            status: options.status,
+            tag: options.tag,
+            assignedTo: options.assignedTo,
+            query: options.query,
+            createdSince: options.createdSince,
+            createdBefore: options.createdBefore,
+            modifiedSince: options.modifiedSince,
+            modifiedBefore: options.modifiedBefore,
+            sortField: options.sortField,
+            sortOrder: options.sortOrder,
+          };
 
           if (options.summary) {
             const allConversations = await client.listAllConversations({
-              mailbox: options.mailbox,
-              status: options.status,
-              tag: options.tag,
-              assignedTo: options.assignedTo,
-              query,
+              ...filters,
               embed: 'threads',
             });
             const summary = summarizeConversations(allConversations);
@@ -206,11 +205,7 @@ export function createConversationsCommand(): Command {
 
           if (options.all) {
             const allConversations = await client.listAllConversations({
-              mailbox: options.mailbox,
-              status: options.status,
-              tag: options.tag,
-              assignedTo: options.assignedTo,
-              query,
+              ...filters,
               embed: options.embed,
             });
             outputJson({ conversations: allConversations, count: allConversations.length });
@@ -218,15 +213,9 @@ export function createConversationsCommand(): Command {
           }
 
           const result = await client.listConversations({
-            mailbox: options.mailbox,
-            status: options.status,
-            tag: options.tag,
-            assignedTo: options.assignedTo,
-            sortField: options.sortField,
-            sortOrder: options.sortOrder,
-            page: options.page ? parseInt(options.page, 10) : undefined,
+            ...filters,
             embed: options.embed,
-            query,
+            cursor: options.cursor,
           });
           outputJson(result);
         }

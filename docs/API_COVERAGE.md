@@ -15,9 +15,15 @@ Legend: ✅ covered · ◑ partial · ⬜ not yet · ⏸ parked (intentional)
   id, `null` to unassign). The fork's broader `conversations update --assignee` /
   `update_conversation` (also status, subject, customer and mailbox) stays; both send the same
   PATCH `/assignTo` op.
-- ✅ list filters: mailbox, status, tag, **assignee (`assignedTo` → HS's snake_case `assigned_to`)**,
-  sort, date range; `conversations list --all` and `search_conversations` page through the
-  full filtered set (assignee filter included)
+- ✅ list filters: mailbox, status, tag, **assignee**, sort, date range; `conversations list --all`
+  and `search_conversations` page through the full filtered set (assignee filter included)
+  - **v3 list/search (2026-12-09):** HS retires `GET /v2/conversations` on 2027-03-01. Every
+    list/search now routes through `src/lib/v3-routing.ts`: typed filters go to List
+    Conversations v3 (`mailbox` → `inboxId`, `assignedTo` → `assignedId`); a query or an upper
+    date bound goes to Search Conversations v3 with the filters folded into the query. Paging
+    is by cursor (`--cursor` / MCP `cursor` → `nextCursor`). `search_by_customer`'s domain leg
+    became an organization (`companyId:`) leg: v3 cannot match a domain. See
+    `V2_LIST_RETIREMENT_PLAN.md`.
   - *Parity note (2026-08-05, `eef175b`):* this line previously overstated things —
     `search_conversations` did **not** accept `mailbox` or `tag`, so the MCP tool documented as
     the page-through-everything path could not scope to a mailbox and silently returned the
@@ -49,7 +55,9 @@ Legend: ✅ covered · ◑ partial · ⬜ not yet · ⏸ parked (intentional)
 - ✅ custom fields (fields/set-field), tags (add/remove), snooze/unsnooze
 
 ## Customers
-- ✅ list (+`--v3` cursor), view, create, update, **overwrite**, delete, **delete-async**
+- ✅ list (v3 List/Search Customers, cursor-paged; `--v3` is now a hidden no-op and MCP
+  `list_customers_v3` an alias of `list_customers`; `mailbox`/sort filters gone with v2), view,
+  create, update, **overwrite**, delete, **delete-async**
 - ✅ emails, phones, **chats, social-profiles, websites, address** (full CRUD each)
 - ✅ **property-definitions** (list/create/delete) + **set-properties** (JSON Patch)
 
@@ -182,5 +190,7 @@ upstream has no Docs support.
   it now is. It is the only attachment tool that **writes a file to the local filesystem**
   (annotated `MUTATING_LOCAL_REMOTE_ANNOTATIONS`); `get_attachment_data` still serves the
   base64-over-transport case where the caller wants bytes rather than a file.
-- v3 endpoints (Get Conversation, List Threads, List Customers, System Users) route via
-  the version-aware `request()` (`version: 'v3'`).
+- v3 endpoints (Get Conversation, List Threads, List/Search Conversations, List/Search
+  Customers, System Users) route via the version-aware `request()` (`version: 'v3'`).
+- `rawRequest()` logs a one-time stderr warning for any response carrying HS's
+  `Deprecation` header (with its `Sunset` date and successor link).

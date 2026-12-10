@@ -1,4 +1,4 @@
-// Help Scout silently accepts (and ignores) unknown query params — a request with a
+// Help Scout's v2 endpoints silently accept (and ignore) unknown query params — a request with a
 // misspelled or wrong-cased filter key returns 200 with the *unfiltered* result set,
 // so the mistake is invisible. That is exactly the bug that made `assignedTo` return
 // the whole folder: HS's List Conversations endpoint wants the snake_case wire key
@@ -17,31 +17,50 @@ export type QueryValue = string | number | boolean | undefined;
 // exceptions, e.g. `assignedTo -> assigned_to`.
 export type QueryParamSpec = Record<string, string>;
 
-// List Conversations (GET /v2/conversations). `assigned_to` is HS's lone snake_case
-// query key on this endpoint; every other param matches the public name verbatim.
+// List Conversations v3 (GET /v3/conversations). v3 renames two v2 filters: the
+// mailbox filter is `inboxId` (v2: `mailbox`) and the assignee filter is `assignedId`
+// (v2: `assigned_to`). Unlike v2, v3 rejects unknown params with a 400 rather than
+// ignoring them, but the gate still turns a typo into a local, named warning.
+// Verified live 2026-12-09.
 export const CONVERSATION_LIST_PARAMS: QueryParamSpec = {
-  mailbox: 'mailbox',
+  mailbox: 'inboxId',
   status: 'status',
   tag: 'tag',
-  assignedTo: 'assigned_to',
+  assignedTo: 'assignedId',
+  number: 'number',
+  createdSince: 'createdSince',
+  modifiedSince: 'modifiedSince',
   sortField: 'sortField',
   sortOrder: 'sortOrder',
-  page: 'page',
   embed: 'embed',
-  query: 'query',
+  cursor: 'cursor',
 };
 
-// List Customers (GET /v2/customers). All keys are camelCase and match HS verbatim —
-// declared here so any future filter added to the method must go through the same
-// known-key gate rather than being sent blind.
-export const CUSTOMER_LIST_PARAMS: QueryParamSpec = {
-  mailbox: 'mailbox',
-  firstName: 'firstName',
-  lastName: 'lastName',
+// Search Conversations v3 (GET /v3/conversations/search). `query` is the only filter;
+// typed filters sent alongside it are rejected, so scope goes into the query itself.
+export const CONVERSATION_SEARCH_PARAMS: QueryParamSpec = {
+  query: 'query',
   sortField: 'sortField',
   sortOrder: 'sortOrder',
-  page: 'page',
+  embed: 'embed',
+  cursor: 'cursor',
+};
+
+// List Customers v3 (GET /v3/customers). No mailbox, sort, page, or query params:
+// `query` returns 400 (verified live), and `mailbox` is silently ignored.
+export const CUSTOMER_LIST_PARAMS: QueryParamSpec = {
+  firstName: 'firstName',
+  lastName: 'lastName',
+  email: 'email',
+  createdSince: 'createdSince',
+  modifiedSince: 'modifiedSince',
+  cursor: 'cursor',
+};
+
+// Search Customers v3 (GET /v3/customers/search). Any param besides these is a 400.
+export const CUSTOMER_SEARCH_PARAMS: QueryParamSpec = {
   query: 'query',
+  cursor: 'cursor',
 };
 
 // List Users (GET /v2/users). `email` and `mailbox` are HS's names verbatim

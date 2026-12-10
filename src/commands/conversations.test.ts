@@ -14,7 +14,7 @@ describe('conversations command', () => {
   it('forwards the assignee ID with combined list filters', async () => {
     const listConversations = vi.spyOn(client, 'listConversations').mockResolvedValue({
       conversations: [],
-      page: { number: 1, size: 0, totalElements: 0, totalPages: 0 },
+      nextCursor: undefined,
     });
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
 
