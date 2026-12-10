@@ -38,11 +38,19 @@ Or use environment variables: `HELPSCOUT_APP_ID`, `HELPSCOUT_APP_SECRET`, `HELPS
 
 ### Conversations
 
+Listing and searching use Help Scout's v3 endpoints (the v2 list endpoints stop working on
+2027-03-01). Pages are cursor-based: each list response carries `nextCursor`, which you pass
+back with `--cursor`. `-q` takes Help Scout's v3 search syntax: `field:value` clauses joined
+by uppercase `AND` / `OR` / `NOT`. Bare words and quoted phrases are matched against subject
+and body. Domain and wildcard matches are not supported.
+
 ```bash
 helpscout conversations list
 helpscout conversations list --status active --mailbox 123 --tag urgent
-helpscout conversations list -q 'status:open customer:john@example.com'
+helpscout conversations list -s open -q 'email:john@example.com'
+helpscout conversations list -s all -q 'refund subject:license'   # bare words search subject + body
 helpscout conversations list --summary
+helpscout conversations list --cursor <nextCursor>      # next page (cursor from the previous page)
 
 helpscout conversations view 456
 helpscout conversations threads 456
@@ -82,6 +90,8 @@ helpscout conversations update 456 --status pending --assignee 123
 ```bash
 helpscout customers list
 helpscout customers list --first-name John
+helpscout customers list --email john@example.com
+helpscout customers list -q 'lastName:Doe OR email:jd@example.com'
 helpscout customers view 789
 helpscout customers create --first-name John --last-name Doe --email john@example.com
 helpscout customers update 789 --organization "Acme Corp"

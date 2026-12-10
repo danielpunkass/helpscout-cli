@@ -17,8 +17,8 @@ describe('buildWireParams', () => {
       { status: 'active', assignedTo: '320911' },
       CONVERSATION_LIST_PARAMS
     );
-    // `assignedTo` must go out as HS's snake_case `assigned_to`; `status` is identity.
-    expect(wire).toEqual({ status: 'active', assigned_to: '320911' });
+    // `assignedTo` must go out as v3's `assignedId`; `status` is identity.
+    expect(wire).toEqual({ status: 'active', assignedId: '320911' });
     expect(wire).not.toHaveProperty('assignedTo');
   });
 
@@ -28,7 +28,7 @@ describe('buildWireParams', () => {
       CONVERSATION_LIST_PARAMS
     );
     expect(wire).toEqual({ status: 'active' });
-    expect(wire).not.toHaveProperty('assigned_to');
+    expect(wire).not.toHaveProperty('assignedId');
   });
 
   it('drops keys outside the spec and warns, instead of letting HS silently ignore them', () => {
@@ -65,32 +65,41 @@ describe('buildWireParams', () => {
     expect(wire).toEqual({ email: 'paul@rogueamoeba.com', mailbox: 164710 });
   });
 
-  it('passes every declared conversation param through under its wire key', () => {
+  it('passes every declared v3 conversation list param through under its wire key', () => {
     const wire = buildWireParams(
       {
         mailbox: '164710',
         status: 'active',
         tag: 'billing',
         assignedTo: '320911',
+        number: 27146,
+        createdSince: '2026-12-01T00:00:00Z',
+        modifiedSince: '2026-12-02T00:00:00Z',
         sortField: 'createdAt',
         sortOrder: 'desc',
-        page: 2,
         embed: 'threads',
-        query: 'subject:refund',
+        cursor: 'abc',
       },
       CONVERSATION_LIST_PARAMS
     );
     expect(wire).toEqual({
-      mailbox: '164710',
+      inboxId: '164710',
       status: 'active',
       tag: 'billing',
-      assigned_to: '320911',
+      assignedId: '320911',
+      number: 27146,
+      createdSince: '2026-12-01T00:00:00Z',
+      modifiedSince: '2026-12-02T00:00:00Z',
       sortField: 'createdAt',
       sortOrder: 'desc',
-      page: 2,
       embed: 'threads',
-      query: 'subject:refund',
+      cursor: 'abc',
     });
+  });
+
+  it('drops v2-only conversation params (page, query) that v3 List rejects', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(buildWireParams({ page: 2, query: 'x' }, CONVERSATION_LIST_PARAMS)).toEqual({});
   });
 });
 

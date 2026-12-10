@@ -199,6 +199,9 @@ export interface Customer {
   jobTitle?: string;
   location?: string;
   organization?: string;
+  // Present when the customer is linked to an organization (company). The id is what
+  // v3 conversation search matches as `companyId:`.
+  organizationId?: number;
   photoType?: string;
   photoUrl?: string;
   background?: string;

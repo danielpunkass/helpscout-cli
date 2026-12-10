@@ -83,7 +83,7 @@ describe('Help Scout MCP server helpers', () => {
     expect(
       mcpServer.outputSchemasForTesting.listConversations.safeParse({
         conversations: [conversationWithoutSubject],
-        page: { size: 25, totalElements: 1, totalPages: 1, number: 1 },
+        nextCursor: 'abc',
       }).success
     ).toBe(true);
     expect(
@@ -92,9 +92,9 @@ describe('Help Scout MCP server helpers', () => {
         meta: {
           email: 'customer@example.com',
           domain: 'example.com',
-          domainSearchSkipped: false,
+          organizationSearchSkipped: true,
           emailResults: 1,
-          domainResults: 0,
+          organizationResults: 0,
           totalAfterDedup: 1,
         },
       }).success
@@ -231,7 +231,7 @@ describe('Help Scout MCP server helpers', () => {
   });
 
   // Locks the "narrower declared surface" defect. listAllConversations accepts
-  // mailbox/tag/assignedTo and listCustomers accepts mailbox, but these tools
+  // mailbox/tag/assignedTo (and, before v3, listCustomers accepted mailbox), but these tools
   // did not declare them — so a caller could not scope the request, and got an
   // UNSCOPED result reported as success. search_conversations was the sharp
   // case: it is the documented way to page through everything, yet without
@@ -245,7 +245,7 @@ describe('Help Scout MCP server helpers', () => {
     ['search_conversations', ['status', 'assignedTo', 'mailbox', 'tag']],
     ['get_conversations_summary', ['status', 'mailbox', 'tag', 'assignedTo']],
     ['search_by_customer', ['email', 'status', 'mailbox', 'tag']],
-    ['list_customers', ['query', 'firstName', 'lastName', 'mailbox']],
+    ['list_customers', ['query', 'firstName', 'lastName', 'email', 'cursor']],
   ])('%s declares the scope filters its client method supports', (tool, expected) => {
     expect(mcpServer.getToolInputKeysForTesting(tool)).toEqual(
       expect.arrayContaining(expected)
@@ -255,6 +255,88 @@ describe('Help Scout MCP server helpers', () => {
   // Help Scout's conversation list/search embed returns custom fields as
   // { id, name, value, text } with no `type`, so the shared conversation output
   // schema must not require it (#56).
+  // v3 search cannot match an email domain (no wildcards; email: takes a whole
+  // address), so search_by_customer reaches teammates through the customer's
+  // organization: List Customers v3 by email, then a companyId: search.
+  describe('search_by_customer organization leg', () => {
+    const conv = (id: number): Conversation => ({
+      id,
+      number: id,
+      threads: 1,
+      type: 'email',
+      folderId: 1,
+      status: 'closed',
+      state: 'published',
+      subject: `Conversation ${id}`,
+      preview: 'Hi there',
+      mailboxId: 1,
+      createdAt: '2026-12-01T00:00:00Z',
+    });
+
+    it('searches the organization by companyId and dedups against the email hits', async () => {
+      const listCustomers = vi
+        .spyOn(helpScoutClient, 'listCustomers')
+        .mockResolvedValue({
+          customers: [{ id: 9, createdAt: '', organizationId: 42 }],
+          nextCursor: undefined,
+        });
+      const listAll = vi
+        .spyOn(helpScoutClient, 'listAllConversations')
+        .mockImplementation(async (filters) =>
+          filters?.query?.startsWith('companyId:') ? [conv(1), conv(2)] : [conv(1)]
+        );
+
+      try {
+        const result = await testClient.callTool({
+          name: 'search_by_customer',
+          arguments: { email: 'ada@acme.example', status: 'closed' },
+        });
+        expect(listCustomers).toHaveBeenCalledWith({ email: 'ada@acme.example' });
+        expect(listAll).toHaveBeenCalledWith(
+          expect.objectContaining({ query: 'companyId:42', status: 'closed' }),
+          25
+        );
+        const content = result.structuredContent as {
+          conversations: Array<{ id: number }>;
+          meta: Record<string, unknown>;
+        };
+        expect(content.conversations.map((c) => c.id)).toEqual([1, 2]);
+        expect(content.meta).toMatchObject({
+          organizationId: 42,
+          organizationSearchSkipped: false,
+          emailResults: 1,
+          organizationResults: 2,
+          totalAfterDedup: 2,
+        });
+      } finally {
+        listCustomers.mockRestore();
+        listAll.mockRestore();
+      }
+    });
+
+    it('skips the organization lookup for generic mail domains', async () => {
+      const listCustomers = vi.spyOn(helpScoutClient, 'listCustomers');
+      const listAll = vi
+        .spyOn(helpScoutClient, 'listAllConversations')
+        .mockResolvedValue([conv(1)]);
+
+      try {
+        const result = await testClient.callTool({
+          name: 'search_by_customer',
+          arguments: { email: 'ada@gmail.com' },
+        });
+        expect(listCustomers).not.toHaveBeenCalled();
+        expect(listAll).toHaveBeenCalledTimes(1);
+        expect((result.structuredContent as { meta: Record<string, unknown> }).meta).toMatchObject(
+          { organizationSearchSkipped: true, organizationResults: 0 }
+        );
+      } finally {
+        listCustomers.mockRestore();
+        listAll.mockRestore();
+      }
+    });
+  });
+
   describe('conversations whose custom fields come from the embed', () => {
     const conversation: Conversation = {
       id: 123,
@@ -291,18 +373,22 @@ describe('Help Scout MCP server helpers', () => {
       const listAllConversations = vi
         .spyOn(helpScoutClient, 'listAllConversations')
         .mockResolvedValue([conversation]);
+      const listCustomers = vi
+        .spyOn(helpScoutClient, 'listCustomers')
+        .mockResolvedValue({ customers: [], nextCursor: undefined });
 
       try {
         expectEmbeddedCustomFields(await testClient.callTool({ name, arguments: args }));
       } finally {
         listAllConversations.mockRestore();
+        listCustomers.mockRestore();
       }
     });
 
     it('returns them from list_conversations', async () => {
       const listConversations = vi.spyOn(helpScoutClient, 'listConversations').mockResolvedValue({
         conversations: [conversation],
-        page: { size: 25, totalElements: 1, totalPages: 1, number: 1 },
+        nextCursor: undefined,
       });
 
       try {

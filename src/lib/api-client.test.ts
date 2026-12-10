@@ -38,22 +38,6 @@ function paginatedThreads(
   });
 }
 
-function paginatedConversations(
-  conversations: Array<Record<string, unknown>>,
-  page: number,
-  totalPages: number
-) {
-  return Response.json({
-    _embedded: { conversations },
-    page: {
-      size: conversations.length,
-      totalElements: totalPages,
-      totalPages,
-      number: page,
-    },
-  });
-}
-
 function paginatedResource(resource: string) {
   return Response.json({
     _embedded: { [resource]: [] },
@@ -112,15 +96,19 @@ describe('HelpScoutClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  function emptyConversationsPage() {
+  function cursorPage(
+    key: string,
+    items: Array<Record<string, unknown>>,
+    next?: string
+  ) {
     return Response.json({
-      _embedded: { conversations: [] },
-      page: { size: 0, totalElements: 0, totalPages: 1, number: 1 },
+      _embedded: { [key]: items },
+      _links: next ? { next: { href: next } } : {},
     });
   }
 
-  it('sends the full conversation filter set with assignedTo remapped to assigned_to', async () => {
-    fetchMock.mockResolvedValueOnce(emptyConversationsPage());
+  it('sends typed conversation filters to List v3 under the v3 wire names', async () => {
+    fetchMock.mockResolvedValueOnce(cursorPage('conversations', []));
 
     await client.listConversations({
       mailbox: '164710',
@@ -129,55 +117,136 @@ describe('HelpScoutClient', () => {
       assignedTo: '320911',
       sortField: 'createdAt',
       sortOrder: 'desc',
-      page: 2,
       embed: 'threads',
-      query: 'subject:refund',
+      cursor: 'CUR',
     });
 
-    // Locks the entire wire-key set: everything is verbatim except the assignee
-    // filter, which HS only honors as snake_case `assigned_to` (the camelCase key is
-    // silently ignored). Guards against a future rename quietly no-op'ing a filter.
     const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.pathname).toBe('/v3/conversations');
     expect(Object.fromEntries(url.searchParams.entries())).toEqual({
-      mailbox: '164710',
+      inboxId: '164710',
       status: 'active',
       tag: 'billing',
-      assigned_to: '320911',
+      assignedId: '320911',
       sortField: 'createdAt',
       sortOrder: 'desc',
-      page: '2',
       embed: 'threads',
-      query: 'subject:refund',
+      cursor: 'CUR',
     });
-    expect(url.search).not.toContain('assignedTo');
   });
 
-  it('omits the assigned_to key entirely when no assignee filter is given', async () => {
-    fetchMock.mockResolvedValueOnce(emptyConversationsPage());
+  it('routes a query to Search v3 with the typed filters folded into it', async () => {
+    fetchMock.mockResolvedValueOnce(cursorPage('conversations', []));
 
-    await client.listConversations({ status: 'active' });
+    await client.listConversations({ query: 'subject:refund', status: 'all', assignedTo: '7' });
 
-    // No stray `assigned_to=undefined` — an absent filter must send no key at all.
-    const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).not.toContain('assigned');
-    expect(url).toContain('status=active');
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.pathname).toBe('/v3/conversations/search');
+    expect(Object.fromEntries(url.searchParams.entries())).toEqual({
+      query: 'subject:refund AND assignedId:7',
+    });
   });
 
-  it('carries the assignee filter through every listAllConversations page as assigned_to', async () => {
+  it('returns the next cursor lifted from _links.next', async () => {
     fetchMock.mockResolvedValueOnce(
-      Response.json({
-        _embedded: { conversations: [{ id: 1 }] },
-        page: { size: 1, totalElements: 1, totalPages: 1, number: 1 },
-      })
+      cursorPage(
+        'conversations',
+        [{ id: 1 }],
+        'https://api.helpscout.net/v3/conversations?status=active&cursor=NEXT'
+      )
     );
 
-    // This is the path search_conversations uses — the all-pages fetch must filter by
-    // assignee server-side, not return the whole folder.
-    await client.listAllConversations({ status: 'active', assignedTo: '320911' });
+    const result = await client.listConversations({ status: 'active' });
 
-    const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).toContain('assigned_to=320911');
-    expect(url).toContain('page=1');
+    expect(result).toEqual({ conversations: [{ id: 1 }], nextCursor: 'NEXT' });
+  });
+
+  it('treats a v3 page with no _embedded as empty', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ _links: {} }));
+
+    expect(await client.listConversations({ status: 'all', number: 1 })).toEqual({
+      conversations: [],
+      nextCursor: undefined,
+    });
+  });
+
+  it('carries every filter through each cursor page of listAllConversations', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        cursorPage(
+          'conversations',
+          [{ id: 1 }],
+          'https://api.helpscout.net/v3/conversations?cursor=P2'
+        )
+      )
+      .mockResolvedValueOnce(cursorPage('conversations', [{ id: 2 }]));
+
+    const conversations = await client.listAllConversations({
+      status: 'active',
+      assignedTo: '320911',
+    });
+
+    expect(conversations).toEqual([{ id: 1 }, { id: 2 }]);
+    const urls = fetchMock.mock.calls.map((call) => new URL(call[0] as string));
+    for (const url of urls) {
+      expect(url.searchParams.get('assignedId')).toBe('320911');
+      expect(url.searchParams.get('status')).toBe('active');
+    }
+    expect(urls[0].searchParams.has('cursor')).toBe(false);
+    expect(urls[1].searchParams.get('cursor')).toBe('P2');
+  });
+
+  it('stops the conversation cursor-walk at maxResults', async () => {
+    fetchMock.mockResolvedValueOnce(
+      cursorPage(
+        'conversations',
+        [{ id: 1 }, { id: 2 }],
+        'https://api.helpscout.net/v3/conversations?cursor=P2'
+      )
+    );
+
+    expect(await client.listAllConversations({}, 1)).toEqual([{ id: 1 }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves a #ticket number through List v3 number=, not a search', async () => {
+    fetchMock.mockResolvedValueOnce(
+      cursorPage('conversations', [{ id: 3242245802, number: 26398 }])
+    );
+
+    expect(await client.resolveConversationId('#26398')).toBe(3242245802);
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.pathname).toBe('/v3/conversations');
+    expect(Object.fromEntries(url.searchParams.entries())).toEqual({
+      number: '26398',
+      status: 'all',
+    });
+  });
+
+  it('warns once per endpoint when Help Scout marks a response deprecated', async () => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const deprecated = () =>
+      Response.json(
+        { _embedded: { tags: [] }, page: { size: 0, totalElements: 0, totalPages: 1, number: 1 } },
+        {
+          headers: {
+            Deprecation: 'true',
+            Sunset: 'Mon, 01 Mar 2027 00:00:00 GMT',
+            Link: '<https://developer.helpscout.com/x/>; rel="successor-version"',
+          },
+        }
+      );
+    fetchMock.mockResolvedValueOnce(deprecated()).mockResolvedValueOnce(deprecated());
+
+    await client.listTags();
+    await client.listTags(2);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(warn.mock.calls[0][0] as string);
+    expect(payload.warning).toContain('GET /v2/tags');
+    expect(payload.warning).toContain('Mon, 01 Mar 2027');
+    expect(payload.successor).toBe('https://developer.helpscout.com/x/');
+    warn.mockRestore();
   });
 
   it('remaps the workflows mailbox filter to mailboxId on the wire', async () => {
@@ -374,7 +443,7 @@ describe('HelpScoutClient', () => {
       .mockResolvedValueOnce(
         Response.json({
           _embedded: { conversations: [{ id: 3242245802, number: 26398 }] },
-          page: { size: 25, totalElements: 1, totalPages: 1, number: 1 },
+          _links: {},
         })
       );
 
@@ -382,7 +451,9 @@ describe('HelpScoutClient', () => {
       statusCode: 404,
       hint: '26398 is a ticket number, not a conversation ID. Use "#26398" or conversation ID 3242245802.',
     });
-    expect(String(fetchMock.mock.calls[1][0])).toContain('query=number%3A26398');
+    const lookup = new URL(String(fetchMock.mock.calls[1][0]));
+    expect(lookup.pathname).toBe('/v3/conversations');
+    expect(Object.fromEntries(lookup.searchParams)).toEqual({ number: '26398', status: 'all' });
   });
 
   it('omits the hint when no conversation has that ticket number', async () => {
@@ -390,8 +461,7 @@ describe('HelpScoutClient', () => {
       .mockResolvedValueOnce(Response.json({}, { status: 404 }))
       .mockResolvedValueOnce(
         Response.json({
-          _embedded: { conversations: [] },
-          page: { size: 25, totalElements: 0, totalPages: 0, number: 1 },
+          _links: {},
         })
       );
 
@@ -736,7 +806,7 @@ describe('HelpScoutClient', () => {
     );
   });
 
-  it('walks v3 customer pages via the _links.next cursor', async () => {
+  it('walks customer pages via the _links.next cursor', async () => {
     fetchMock
       .mockResolvedValueOnce(
         Response.json({
@@ -751,7 +821,7 @@ describe('HelpScoutClient', () => {
         })
       );
 
-    const customers = await client.listAllCustomersV3();
+    const customers = await client.listAllCustomers();
 
     expect(customers.map((c) => c.id)).toEqual([1, 2]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -759,7 +829,7 @@ describe('HelpScoutClient', () => {
     expect(fetchMock.mock.calls[1][0]).toBe('https://api.helpscout.net/v3/customers?cursor=ABC123');
   });
 
-  it('stops the v3 cursor-walk at maxResults', async () => {
+  it('stops the customer cursor-walk at maxResults', async () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({
         _embedded: { customers: [{ id: 1 }, { id: 2 }] },
@@ -767,10 +837,32 @@ describe('HelpScoutClient', () => {
       })
     );
 
-    const customers = await client.listAllCustomersV3({}, 1);
+    const customers = await client.listAllCustomers({}, 1);
 
     expect(customers).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends typed customer filters to List Customers v3', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ _embedded: { customers: [] }, _links: {} }));
+
+    await client.listCustomers({ firstName: 'Ada', email: 'ada@example.com' });
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://api.helpscout.net/v3/customers?firstName=Ada&email=ada%40example.com'
+    );
+  });
+
+  it('routes a customer query to Search Customers v3 (List v3 rejects query)', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ _embedded: { customers: [] }, _links: {} }));
+
+    await client.listCustomers({ query: 'ada@example.com', firstName: 'Ada' });
+
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.pathname).toBe('/v3/customers/search');
+    expect(Object.fromEntries(url.searchParams.entries())).toEqual({
+      query: 'email:ada@example.com AND firstName:Ada',
+    });
   });
 
   it('deletes a customer asynchronously via async=true', async () => {
@@ -1114,87 +1206,7 @@ describe('HelpScoutClient', () => {
     );
   });
 
-  it('serializes the idiomatic assignee option to the Help Scout wire name', async () => {
-    fetchMock.mockResolvedValueOnce(paginatedConversations([], 1, 1));
-
-    await client.listConversations({ assignedTo: '728656' });
-
-    const url = new URL(fetchMock.mock.calls[0][0]);
-    expect(url.searchParams.get('assigned_to')).toBe('728656');
-    expect(url.searchParams.has('assignedTo')).toBe(false);
-  });
-
-  it('preserves status, sort, query, and page while mapping a team assignee ID', async () => {
-    fetchMock.mockResolvedValueOnce(paginatedConversations([], 3, 3));
-
-    await client.listConversations({
-      status: 'all',
-      assignedTo: '987654',
-      sortField: 'modifiedAt',
-      sortOrder: 'asc',
-      query: 'assigned:"Questionnaires"',
-      page: 3,
-    });
-
-    const url = new URL(fetchMock.mock.calls[0][0]);
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      status: 'all',
-      assigned_to: '987654',
-      sortField: 'modifiedAt',
-      sortOrder: 'asc',
-      query: 'assigned:"Questionnaires"',
-      page: '3',
-    });
-  });
-
-  it('keeps the mapped assignee filter on every conversation page', async () => {
-    fetchMock
-      .mockResolvedValueOnce(paginatedConversations([{ id: 1 }], 1, 2))
-      .mockResolvedValueOnce(paginatedConversations([{ id: 2 }], 2, 2));
-
-    const conversations = await client.listAllConversations({
-      status: 'active',
-      assignedTo: '728656',
-      query: 'assigned:"Questionnaires"',
-    });
-
-    expect(conversations).toEqual([{ id: 1 }, { id: 2 }]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    for (const [index, call] of fetchMock.mock.calls.entries()) {
-      const url = new URL(call[0]);
-      expect(url.searchParams.get('assigned_to')).toBe('728656');
-      expect(url.searchParams.has('assignedTo')).toBe(false);
-      expect(url.searchParams.get('page')).toBe(String(index + 1));
-      expect(url.searchParams.get('status')).toBe('active');
-      expect(url.searchParams.get('query')).toBe('assigned:"Questionnaires"');
-    }
-  });
-
   it.each([
-    {
-      name: 'customers',
-      resource: 'customers',
-      path: '/customers',
-      invoke: () =>
-        client.listCustomers({
-          mailbox: '42',
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          sortField: 'modifiedAt',
-          sortOrder: 'asc',
-          page: 3,
-          query: 'email:ada@example.com',
-        }),
-      expected: {
-        mailbox: '42',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        sortField: 'modifiedAt',
-        sortOrder: 'asc',
-        page: '3',
-        query: 'email:ada@example.com',
-      },
-    },
     {
       name: 'users',
       resource: 'users',

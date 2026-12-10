@@ -6,8 +6,6 @@ import { client } from '../lib/api-client.js';
 import { auth } from '../lib/auth.js';
 import { downloadAttachmentToFile } from '../lib/attachment-download.js';
 import { normalizeConversationStatus } from '../lib/conversation-status.js';
-import { buildDateQuery } from '../lib/dates.js';
-import { normalizeSearchQuery } from '../lib/search.js';
 import { buildConversationThreadsResult } from './conversation-threads.js';
 import type {
   Conversation,
@@ -483,9 +481,10 @@ const workflowSchema = z
   })
   .passthrough();
 
+// v3 list/search endpoints page by opaque cursor: no page numbers or totals.
 const listConversationsOutputSchema = z.object({
   conversations: z.array(conversationSchema),
-  page: pageInfoSchema,
+  nextCursor: z.string().optional(),
 });
 
 const conversationDetailOutputSchema = z.object({
@@ -570,9 +569,10 @@ const searchByCustomerOutputSchema = searchConversationsOutputSchema.extend({
   meta: z.object({
     email: z.string(),
     domain: z.string(),
-    domainSearchSkipped: z.boolean(),
+    organizationId: z.number().optional(),
+    organizationSearchSkipped: z.boolean(),
     emailResults: z.number(),
-    domainResults: z.number(),
+    organizationResults: z.number(),
     totalAfterDedup: z.number(),
   }),
 });
@@ -590,7 +590,7 @@ const listMailboxesOutputSchema = z.object({
 
 const listCustomersOutputSchema = z.object({
   customers: z.array(customerSchema),
-  page: pageInfoSchema,
+  nextCursor: z.string().optional(),
 });
 
 const listUsersOutputSchema = z.object({
@@ -802,6 +802,9 @@ const dateFilterSchema = {
     ),
 };
 
+const CONVERSATION_QUERY_DESCRIPTION =
+  'Search query in Help Scout v3 syntax: field:value clauses (subject:, body:, email:, tag:, number:, status:, inboxId:, assignedId:, contactId:, createdAt:[2026-01-01T00:00:00Z TO *]) joined by uppercase AND / OR / NOT; use parentheses when mixing operators. Bare words and "quoted phrases" search subject and body; adjacent terms are AND-joined. Domain and wildcard matches are not supported.';
+
 const GENERIC_EMAIL_DOMAINS = new Set([
   'gmail.com',
   'googlemail.com',
@@ -981,13 +984,11 @@ server.registerTool(
       mailbox: z.string().optional().describe('Mailbox ID to filter by'),
       tag: z.string().optional().describe('Tag to filter by'),
       assignedTo: z.string().optional().describe('User or team ID assigned to'),
-      query: z
+      query: z.string().optional().describe(CONVERSATION_QUERY_DESCRIPTION),
+      cursor: z
         .string()
         .optional()
-        .describe(
-          'Search query. Multi-word queries are automatically AND-joined unless explicit boolean operators (AND, OR, NOT) are present.'
-        ),
-      page: z.number().optional().describe('Page number'),
+        .describe('Page cursor: the nextCursor from the previous page (omit for the first page)'),
       ...dateFilterSchema,
     },
     outputSchema: listConversationsOutputSchema,
@@ -999,29 +1000,28 @@ server.registerTool(
     tag,
     assignedTo,
     query,
-    page,
+    cursor,
     createdSince,
     createdBefore,
     modifiedSince,
     modifiedBefore,
   }) => {
-    const normalizedQuery = normalizeSearchQuery(query);
-    const dateQuery = buildDateQuery(
-      { createdSince, createdBefore, modifiedSince, modifiedBefore },
-      normalizedQuery
-    );
     const result = await client.listConversations({
       status,
       mailbox,
       tag,
       assignedTo,
-      query: dateQuery,
-      page,
+      query,
+      createdSince,
+      createdBefore,
+      modifiedSince,
+      modifiedBefore,
+      cursor,
     });
 
     return structuredJsonResult({
       conversations: normalizeConversations(result.conversations),
-      page: result.page,
+      nextCursor: result.nextCursor,
     });
   }
 );
@@ -1163,21 +1163,16 @@ server.registerTool(
 
 rememberTool(
   'search_conversations',
-  'Search conversations matching a query, across all pages. Filter by assignee with assignedTo (a user id, or a team id from list_teams) to fetch everything assigned to someone server-side. Results are capped by maxResults (default 25). If results are truncated, use date filters or more specific search terms to narrow. WARNING: Compound query-string filters are unreliable — use one filter per call.'
+  'Search conversations matching a query, across all pages. Filter by assignee with assignedTo (a user id, or a team id from list_teams) to fetch everything assigned to someone server-side. Results are capped by maxResults (default 25). If results are truncated, use date filters or more specific search terms to narrow. Queries use Help Scout v3 search syntax.'
 );
 server.registerTool(
   'search_conversations',
   {
     title: 'Search Conversations',
     description:
-      'Search conversations matching a query, across all result pages. Results are capped by maxResults (default 25). If results are truncated, use date filters or more specific search terms to narrow. assignedTo (a user id, or a team id from list_teams), mailbox, and tag all filter server-side and compose with status — prefer them over encoding the same filter into `query`. WARNING: Compound query-string filters are unreliable — use one filter per call.',
+      'Search conversations matching a query, across all result pages. Results are capped by maxResults (default 25). If results are truncated, use date filters or more specific search terms to narrow. assignedTo (a user id, or a team id from list_teams), mailbox, and tag all filter server-side and compose with status — prefer them over encoding the same filter into `query`. Queries use Help Scout v3 search syntax (see the query parameter).',
     inputSchema: {
-      query: z
-        .string()
-        .optional()
-        .describe(
-          'Search query (e.g., "email:domain.com", "subject:billing"). Compound queries mixing a prefix filter with keywords are unreliable — make separate calls for each filter.'
-        ),
+      query: z.string().optional().describe(CONVERSATION_QUERY_DESCRIPTION),
       status: z
         .enum(['active', 'pending', 'closed', 'spam', 'all'])
         .optional()
@@ -1217,13 +1212,18 @@ server.registerTool(
     modifiedSince,
     modifiedBefore,
   }) => {
-    const normalizedQuery = normalizeSearchQuery(query);
-    const dateQuery = buildDateQuery(
-      { createdSince, createdBefore, modifiedSince, modifiedBefore },
-      normalizedQuery
-    );
     const all = await client.listAllConversations(
-      { query: dateQuery, status, assignedTo, mailbox, tag },
+      {
+        query,
+        status,
+        assignedTo,
+        mailbox,
+        tag,
+        createdSince,
+        createdBefore,
+        modifiedSince,
+        modifiedBefore,
+      },
       maxResults
     );
     return structuredJsonResult(withOmissionMeta(all, maxResults));
@@ -1274,14 +1274,17 @@ server.registerTool(
     modifiedSince,
     modifiedBefore,
   }) => {
-    const dateQuery = buildDateQuery({
-      createdSince,
-      createdBefore,
-      modifiedSince,
-      modifiedBefore,
-    });
     const conversations = await client.listAllConversations(
-      { status, mailbox, tag, assignedTo, query: dateQuery },
+      {
+        status,
+        mailbox,
+        tag,
+        assignedTo,
+        createdSince,
+        createdBefore,
+        modifiedSince,
+        modifiedBefore,
+      },
       maxResults
     );
     return structuredJsonResult(summarizeConversations(conversations));
@@ -1401,32 +1404,59 @@ server.registerTool(
   async ({ mailboxId }) => jsonResponse(await client.listMailboxFields(mailboxId))
 );
 
-rememberTool('list_customers', 'List customers with optional filtering');
+const LIST_CUSTOMERS_DESCRIPTION =
+  'List customers across all inboxes, newest first, with optional filters. Paged by cursor: pass the returned nextCursor to get the next page.';
+const listCustomersInputSchema = {
+  query: z
+    .string()
+    .optional()
+    .describe(
+      'Search query in Help Scout v3 syntax: firstName:, lastName:, email: (whole address), phone: (digits), background:, createdAt:/modifiedAt:[2026-01-01T00:00:00Z TO *], joined by uppercase AND / OR. Bare words match names, a whole email, or a phone number.'
+    ),
+  firstName: z.string().optional().describe('Filter by first name (whole name, case-insensitive)'),
+  lastName: z.string().optional().describe('Filter by last name (whole name, case-insensitive)'),
+  email: z.string().optional().describe('Filter by email (whole address)'),
+  createdSince: z.string().optional().describe('Only customers created after this date'),
+  createdBefore: z.string().optional().describe('Only customers created before this date'),
+  modifiedSince: z.string().optional().describe('Only customers modified after this date'),
+  modifiedBefore: z.string().optional().describe('Only customers modified before this date'),
+  cursor: z
+    .string()
+    .optional()
+    .describe('Page cursor: the nextCursor from the previous page (omit for the first page)'),
+};
+const listCustomersHandler = async ({
+  cursor,
+  ...filters
+}: {
+  query?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  createdSince?: string;
+  createdBefore?: string;
+  modifiedSince?: string;
+  modifiedBefore?: string;
+  cursor?: string;
+}) => {
+  const result = await client.listCustomers({ ...filters, cursor });
+  return structuredJsonResult({
+    customers: result.customers.map(cleanCustomer),
+    nextCursor: result.nextCursor,
+  });
+};
+
+rememberTool('list_customers', LIST_CUSTOMERS_DESCRIPTION);
 server.registerTool(
   'list_customers',
   {
     title: 'List Customers',
-    description: 'List customers with optional filtering',
-    inputSchema: {
-      query: z.string().optional().describe('Search query'),
-      firstName: z.string().optional().describe('Filter by first name'),
-      lastName: z.string().optional().describe('Filter by last name'),
-      mailbox: z
-        .string()
-        .optional()
-        .describe('Mailbox ID to scope results to. Get the id from list_mailboxes.'),
-      page: z.number().optional().describe('Page number'),
-    },
+    description: LIST_CUSTOMERS_DESCRIPTION,
+    inputSchema: listCustomersInputSchema,
     outputSchema: listCustomersOutputSchema,
     annotations: READ_ONLY_REMOTE_ANNOTATIONS,
   },
-  async ({ query, firstName, lastName, mailbox, page }) => {
-    const result = await client.listCustomers({ query, firstName, lastName, mailbox, page });
-    return structuredJsonResult({
-      customers: result.customers.map(cleanCustomer),
-      page: result.page,
-    });
-  }
+  listCustomersHandler
 );
 
 rememberTool('get_customer', 'Get detailed information about a specific customer');
@@ -2709,8 +2739,8 @@ rememberTool('delete_customer_address', 'Delete a customer address');
 server.registerTool('delete_customer_address', { title: 'Delete Customer Address', description: 'Delete a customer address', inputSchema: { customerId: z.coerce.number().describe('Customer ID') }, annotations: DESTRUCTIVE_REMOTE_ANNOTATIONS }, async ({ customerId }) => { await client.deleteCustomerAddress(customerId); return jsonResponse({ success: true }); });
 
 // --- Customer extras (v3 list, overwrite, async delete, property definitions) ---
-rememberTool('list_customers_v3', 'List customers via the v3 cursor-paginated endpoint (spans all mailboxes)');
-server.registerTool('list_customers_v3', { title: 'List Customers (v3)', description: 'List customers via the v3 cursor-paginated endpoint (spans all mailboxes). Returns { customers, nextCursor }.', inputSchema: { firstName: z.string().optional(), lastName: z.string().optional(), email: z.string().optional(), createdSince: z.string().optional(), modifiedSince: z.string().optional(), query: z.string().optional(), cursor: z.string().optional().describe('Opaque cursor token from a previous page') }, annotations: READ_ONLY_REMOTE_ANNOTATIONS }, async (params) => jsonResponse(await client.listCustomersV3(params)));
+rememberTool('list_customers_v3', 'Deprecated alias of list_customers, which now always uses the v3 endpoints.');
+server.registerTool('list_customers_v3', { title: 'List Customers (v3)', description: 'Deprecated alias of list_customers, which now always uses the v3 endpoints.', inputSchema: listCustomersInputSchema, outputSchema: listCustomersOutputSchema, annotations: READ_ONLY_REMOTE_ANNOTATIONS }, listCustomersHandler);
 
 rememberTool('overwrite_customer', 'Overwrite a customer (full replace — omitted fields are cleared)');
 server.registerTool('overwrite_customer', { title: 'Overwrite Customer', description: 'Overwrite a customer (full replace — omitted fields are cleared)', inputSchema: { customerId: z.coerce.number().describe('Customer ID'), firstName: z.string().optional(), lastName: z.string().optional(), phone: z.string().optional(), jobTitle: z.string().optional(), location: z.string().optional(), organization: z.string().optional(), background: z.string().optional(), gender: z.string().optional(), age: z.string().optional() }, annotations: MUTATING_REMOTE_ANNOTATIONS }, async ({ customerId, ...data }) => { await client.overwriteCustomer(customerId, data); return jsonResponse({ success: true }); });
@@ -2827,13 +2857,13 @@ for (const tool of EXPANDED_REPORT_TOOLS) {
   );
 }
 
-rememberTool('search_by_customer', "Find conversations involving a customer by email. Searches primary email and domain (for CC'd/teammate tickets). Results deduplicated and capped by maxResults (default 25). Use date filters to narrow large result sets.");
+rememberTool('search_by_customer', "Find conversations involving a customer by email. Searches the customer's email and, when their customer record belongs to an organization (and the domain is not a generic mail provider), every conversation with that organization, which covers teammates' tickets. Results deduplicated and capped by maxResults (default 25). Use date filters to narrow large result sets.");
 server.registerTool(
   'search_by_customer',
   {
     title: 'Search By Customer',
     description:
-      "Find conversations involving a customer by email. Searches primary email and domain (for CC'd/teammate tickets). Results deduplicated and capped by maxResults (default 25). Use date filters to narrow large result sets.",
+      "Find conversations involving a customer by email. Searches the customer's email and, when their customer record belongs to an organization (and the domain is not a generic mail provider), every conversation with that organization, which covers teammates' tickets. Results deduplicated and capped by maxResults (default 25). Use date filters to narrow large result sets.",
     inputSchema: {
       email: z.string().email().describe('Customer email address'),
       status: z
@@ -2867,40 +2897,46 @@ server.registerTool(
     modifiedBefore,
   }) => {
     const domain = email.split('@')[1];
-    const dateFilters = { createdSince, createdBefore, modifiedSince, modifiedBefore };
+    // Both legs take the same scope filters, so a mailbox/tag-scoped search never
+    // mixes in unscoped organization hits.
+    const scope = {
+      status,
+      mailbox,
+      tag,
+      createdSince,
+      createdBefore,
+      modifiedSince,
+      modifiedBefore,
+    };
 
-    const emailQuery = buildDateQuery(dateFilters, `email:${email}`);
-    // Both legs take the same scope filters — filtering only one would make a
-    // mailbox/tag-scoped search return unscoped domain hits alongside scoped ones.
     const emailSearch = client.listAllConversations(
-      { query: emailQuery, status, mailbox, tag },
+      { ...scope, query: `email:${email}` },
       maxResults
     );
 
+    // v2 matched the bare domain as full text. v3 search has no domain or wildcard
+    // match (verified live: email:@domain and email:domain return nothing), so reach
+    // teammates through the customer's organization instead: List Customers v3 by
+    // email, then search the organization's conversations by companyId.
     const isGenericDomain = GENERIC_EMAIL_DOMAINS.has(domain);
-    const domainSearch = isGenericDomain
-      ? Promise.resolve([] as Conversation[])
-      : client.listAllConversations(
-          {
-            query: buildDateQuery(dateFilters, `@${domain}`),
-            status,
-            mailbox,
-            tag,
-          },
-          maxResults
-        );
+    const organizationId = isGenericDomain
+      ? undefined
+      : await client
+          .listCustomers({ email })
+          .then((r) => r.customers.find((c) => c.organizationId)?.organizationId)
+          .catch(() => undefined);
+    const organizationSearch = organizationId
+      ? client.listAllConversations({ ...scope, query: `companyId:${organizationId}` }, maxResults)
+      : Promise.resolve([] as Conversation[]);
 
-    const [emailResults, domainResults] = await Promise.all([emailSearch, domainSearch]);
+    const [emailResults, organizationResults] = await Promise.all([
+      emailSearch,
+      organizationSearch,
+    ]);
 
     const seen = new Set<number>();
     const all: Conversation[] = [];
-
-    for (const conv of emailResults) {
-      seen.add(conv.id);
-      all.push(conv);
-    }
-
-    for (const conv of domainResults) {
+    for (const conv of [...emailResults, ...organizationResults]) {
       if (!seen.has(conv.id)) {
         seen.add(conv.id);
         all.push(conv);
@@ -2912,9 +2948,10 @@ server.registerTool(
       meta: {
         email,
         domain,
-        domainSearchSkipped: isGenericDomain,
+        ...(organizationId ? { organizationId } : {}),
+        organizationSearchSkipped: !organizationId,
         emailResults: emailResults.length,
-        domainResults: domainResults.length,
+        organizationResults: organizationResults.length,
         totalAfterDedup: all.length,
       },
     });

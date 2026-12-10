@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { client } from '../lib/api-client.js';
 import { outputJson } from '../lib/output.js';
 import {
@@ -7,7 +7,6 @@ import {
   parseIdArg,
   requireAtLeastOneField,
 } from '../lib/command-utils.js';
-import { buildDateQuery } from '../lib/dates.js';
 import type { CustomerPropertyOperation } from '../types/index.js';
 
 export function createCustomersCommand(): Command {
@@ -15,85 +14,56 @@ export function createCustomersCommand(): Command {
 
   cmd
     .command('list')
-    .description('List customers')
-    .option('-m, --mailbox <id>', 'Filter by mailbox ID')
-    .option('--first-name <name>', 'Filter by first name')
-    .option('--last-name <name>', 'Filter by last name')
+    .description('List customers (all inboxes, newest first)')
+    .option('--first-name <name>', 'Filter by first name (whole name, case-insensitive)')
+    .option('--last-name <name>', 'Filter by last name (whole name, case-insensitive)')
+    .option('--email <email>', 'Filter by email (whole address)')
     .option('--created-since <date>', 'Show customers created after this date')
     .option('--created-before <date>', 'Show customers created before this date')
     .option('--modified-since <date>', 'Show customers modified after this date')
     .option('--modified-before <date>', 'Show customers modified before this date')
-    .option('--sort-field <field>', 'Sort by field (createdAt, firstName, lastName, modifiedAt)')
-    .option('--sort-order <order>', 'Sort order (asc, desc)')
-    .option('--page <number>', 'Page number')
-    .option('-q, --query <query>', 'Advanced search query')
-    .option('--v3', 'Use the v3 cursor-paginated endpoint (spans all mailboxes; ignores --mailbox)')
-    .option('--cursor <cursor>', 'v3 only: pagination cursor token from a previous page')
-    .option('--all', 'v3 only: fetch all pages via cursor-walk')
-    .option('--email <email>', 'v3 only: filter by email')
-    .option('--max <number>', 'v3 only: cap total results when using --all')
+    .option(
+      '-q, --query <query>',
+      'Search query in Help Scout v3 syntax (firstName:, lastName:, email:, phone:, background:). Bare words match names, emails, or phone numbers.'
+    )
+    .option('--cursor <cursor>', 'Page cursor: the nextCursor value from the previous page')
+    .option('--all', 'Fetch all pages')
+    .option('--max <number>', 'Cap total results when using --all')
+    .addOption(new Option('--v3', 'No-op: customers list always uses v3 now').hideHelp())
     .action(
       withErrorHandling(
         async (options: {
-          mailbox?: string;
           firstName?: string;
           lastName?: string;
+          email?: string;
           createdSince?: string;
           createdBefore?: string;
           modifiedSince?: string;
           modifiedBefore?: string;
-          sortField?: string;
-          sortOrder?: string;
-          page?: string;
           query?: string;
-          v3?: boolean;
           cursor?: string;
           all?: boolean;
-          email?: string;
           max?: string;
         }) => {
-          if (options.v3) {
-            const v3Params = {
-              firstName: options.firstName,
-              lastName: options.lastName,
-              email: options.email,
-              createdSince: options.createdSince,
-              modifiedSince: options.modifiedSince,
-              query: options.query,
-            };
-            if (options.all) {
-              const customers = await client.listAllCustomersV3(
-                v3Params,
-                options.max ? parseInt(options.max, 10) : undefined
-              );
-              outputJson({ customers });
-            } else {
-              const result = await client.listCustomersV3({ ...v3Params, cursor: options.cursor });
-              outputJson(result);
-            }
-            return;
-          }
-
-          const query = buildDateQuery(
-            {
-              createdSince: options.createdSince,
-              createdBefore: options.createdBefore,
-              modifiedSince: options.modifiedSince,
-              modifiedBefore: options.modifiedBefore,
-            },
-            options.query
-          );
-
-          const result = await client.listCustomers({
-            mailbox: options.mailbox,
+          const filters = {
             firstName: options.firstName,
             lastName: options.lastName,
-            sortField: options.sortField,
-            sortOrder: options.sortOrder,
-            page: options.page ? parseInt(options.page, 10) : undefined,
-            query,
-          });
-          outputJson(result);
+            email: options.email,
+            query: options.query,
+            createdSince: options.createdSince,
+            createdBefore: options.createdBefore,
+            modifiedSince: options.modifiedSince,
+            modifiedBefore: options.modifiedBefore,
+          };
+          if (options.all) {
+            const customers = await client.listAllCustomers(
+              filters,
+              options.max ? parseInt(options.max, 10) : undefined
+            );
+            outputJson({ customers, count: customers.length });
+            return;
+          }
+          outputJson(await client.listCustomers({ ...filters, cursor: options.cursor }));
         }
       )
     );

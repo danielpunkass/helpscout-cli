@@ -2,8 +2,6 @@ import { auth } from './auth.js';
 import { HelpScoutCliError, HelpScoutApiError } from './errors.js';
 import { storedBodyMatches } from './output.js';
 import {
-  CONVERSATION_LIST_PARAMS,
-  CUSTOMER_LIST_PARAMS,
   MAILBOX_LIST_PARAMS,
   TAG_LIST_PARAMS,
   USER_LIST_PARAMS,
@@ -11,6 +9,13 @@ import {
   buildWireParams,
   toQueryParams,
 } from './query-params.js';
+import {
+  routeConversations,
+  routeCustomers,
+  type ConversationFilters,
+  type CustomerFilters,
+  type V3Route,
+} from './v3-routing.js';
 import type {
   Conversation,
   ConversationStatus,
@@ -584,6 +589,7 @@ export class HelpScoutClient {
       throw new HelpScoutApiError('API request failed', error, response.status, hint);
     }
 
+    this.warnIfDeprecated(response, method, url);
     return response;
   }
 
@@ -610,11 +616,33 @@ export class HelpScoutClient {
   }
 
   private async findConversationByNumber(number: number) {
-    const { conversations } = await this.listConversations({
-      query: `number:${number}`,
-      status: 'all',
-    });
+    // List v3's typed number= filter: one rate-limit unit, unlike a search.
+    const { conversations } = await this.listConversations({ number, status: 'all' });
     return conversations.find((c) => c.number === number);
+  }
+
+  // Help Scout marks endpoints it is retiring with `Deprecation` / `Sunset` / `Link`
+  // response headers (first seen on GET /v2/conversations and /v2/customers, sunset
+  // 2027-03-01). Surface each one once per process on stderr so a call we missed, or
+  // one reintroduced by an upstream merge, is visible long before it starts failing.
+  private warnedDeprecations = new Set<string>();
+
+  private warnIfDeprecated(response: Response, method: string, url: URL): void {
+    const deprecation = response.headers?.get('Deprecation');
+    if (!deprecation) return;
+    const endpoint = `${method} ${url.pathname}`;
+    if (this.warnedDeprecations.has(endpoint)) return;
+    this.warnedDeprecations.add(endpoint);
+    const sunset = response.headers.get('Sunset');
+    const successor = /<([^>]+)>/.exec(response.headers.get('Link') ?? '')?.[1];
+    console.error(
+      JSON.stringify({
+        warning: `Help Scout has deprecated ${endpoint}${
+          sunset ? `; it stops working ${sunset}` : ''
+        }.`,
+        ...(successor ? { successor } : {}),
+      })
+    );
   }
 
   private async request<T>(
@@ -698,60 +726,29 @@ export class HelpScoutClient {
   }
 
   // Conversations
-  async listConversations(
-    params: {
-      mailbox?: string;
-      status?: string;
-      tag?: string;
-      assignedTo?: string;
-      sortField?: string;
-      sortOrder?: string;
-      page?: number;
-      embed?: string;
-      query?: string;
-    } = {}
-  ) {
-    // Translate to HS's exact query keys before sending. This remaps the assignee
-    // filter to its snake_case wire key `assigned_to` (HS silently ignores the
-    // camelCase `assignedTo`, so without this the filter is a no-op that returns the
-    // whole folder) and gates every key through the endpoint's known-param spec.
-    const response = await this.request<PaginatedResponse<{ conversations: Conversation[] }>>(
-      'GET',
-      '/conversations',
-      { params: buildWireParams(params, CONVERSATION_LIST_PARAMS) }
+  //
+  // List and search both go through the v3 endpoints: GET /v2/conversations is retired
+  // on 2027-03-01. routeConversations picks List v3 for typed filters and Search v3 when
+  // a query (or an upper date bound) is involved. Pagination is by opaque cursor.
+  async listConversations(filters: ConversationFilters & { cursor?: string } = {}) {
+    const { cursor, ...rest } = filters;
+    const { items, nextCursor } = await this.fetchCursorPage<Conversation>(
+      routeConversations(rest),
+      'conversations',
+      cursor
     );
-    return {
-      conversations: response._embedded?.conversations || [],
-      page: response.page,
-    };
+    return { conversations: items, nextCursor };
   }
 
   async listAllConversations(
-    params: {
-      mailbox?: string;
-      status?: string;
-      tag?: string;
-      assignedTo?: string;
-      query?: string;
-      embed?: string;
-    } = {},
+    filters: ConversationFilters = {},
     maxResults?: number
   ): Promise<Conversation[]> {
-    const allConversations: Conversation[] = [];
-    let page = 1;
-    let totalPages = 1;
-
-    do {
-      const result = await this.listConversations({ ...params, page });
-      allConversations.push(...result.conversations);
-      if (maxResults && allConversations.length >= maxResults) {
-        return allConversations.slice(0, maxResults);
-      }
-      totalPages = result.page.totalPages;
-      page++;
-    } while (page <= totalPages);
-
-    return allConversations;
+    const route = routeConversations(filters);
+    return this.walkCursor(
+      (cursor) => this.fetchCursorPage<Conversation>(route, 'conversations', cursor),
+      maxResults
+    );
   }
 
   async getConversation(conversationId: number, embed?: string) {
@@ -1119,26 +1116,26 @@ export class HelpScoutClient {
   }
 
   // Customers
-  async listCustomers(
-    params: {
-      mailbox?: string;
-      firstName?: string;
-      lastName?: string;
-      sortField?: string;
-      sortOrder?: string;
-      page?: number;
-      query?: string;
-    } = {}
-  ) {
-    const response = await this.request<PaginatedResponse<{ customers: Customer[] }>>(
-      'GET',
-      '/customers',
-      { params: buildWireParams(params, CUSTOMER_LIST_PARAMS) }
+  //
+  // GET /v2/customers is retired on 2027-03-01. routeCustomers picks List Customers v3
+  // for typed filters and Search Customers v3 for a query or an upper date bound. Both
+  // span every inbox, are always sorted newest first, and page by opaque cursor.
+  async listCustomers(filters: CustomerFilters & { cursor?: string } = {}) {
+    const { cursor, ...rest } = filters;
+    const { items, nextCursor } = await this.fetchCursorPage<Customer>(
+      routeCustomers(rest),
+      'customers',
+      cursor
     );
-    return {
-      customers: response._embedded?.customers || [],
-      page: response.page,
-    };
+    return { customers: items, nextCursor };
+  }
+
+  async listAllCustomers(filters: CustomerFilters = {}, maxResults?: number): Promise<Customer[]> {
+    const route = routeCustomers(filters);
+    return this.walkCursor(
+      (cursor) => this.fetchCursorPage<Customer>(route, 'customers', cursor),
+      maxResults
+    );
   }
 
   async getCustomer(customerId: number) {
@@ -1390,55 +1387,42 @@ export class HelpScoutClient {
     return this.request<SystemUser>('GET', `/system-users/${systemUserId}`, { version: 'v3' });
   }
 
-  // List Customers v3 — cursor pagination (no page/totalPages; spans all mailboxes).
-  // Pass no cursor for page one; pass the token from the previous page for the next.
-  async listCustomersV3(
-    params: {
-      firstName?: string;
-      lastName?: string;
-      email?: string;
-      createdSince?: string;
-      modifiedSince?: string;
-      query?: string;
-      cursor?: string;
-    } = {}
-  ) {
-    const response = await this.request<CursorPaginatedResponse<{ customers: Customer[] }>>(
+  // One page of a v3 cursor-paginated list/search. The next page's cursor is lifted
+  // from _links.next.href; it is valid only with the same params (incl. sort), which
+  // the route carries unchanged across pages.
+  private async fetchCursorPage<T>(
+    route: V3Route,
+    key: string,
+    cursor?: string
+  ): Promise<{ items: T[]; nextCursor?: string }> {
+    const response = await this.request<CursorPaginatedResponse<Record<string, T[]>>>(
       'GET',
-      '/customers',
-      { params, version: 'v3' }
+      route.path,
+      { params: { ...route.params, cursor }, version: 'v3' }
     );
     const nextHref = response._links?.next?.href;
-    const nextCursor = nextHref
-      ? (new URL(nextHref).searchParams.get('cursor') ?? undefined)
-      : undefined;
     return {
-      customers: response._embedded?.customers || [],
-      nextCursor,
+      items: response._embedded?.[key] ?? [],
+      nextCursor: nextHref
+        ? (new URL(nextHref).searchParams.get('cursor') ?? undefined)
+        : undefined,
     };
   }
 
-  // Fetch-all helper: walks _links.next until it disappears.
-  async listAllCustomersV3(
-    params: {
-      firstName?: string;
-      lastName?: string;
-      email?: string;
-      createdSince?: string;
-      modifiedSince?: string;
-      query?: string;
-    } = {},
+  // Fetch-all helper for cursor endpoints: walks pages until _links.next disappears.
+  private async walkCursor<T>(
+    fetchPage: (cursor?: string) => Promise<{ items: T[]; nextCursor?: string }>,
     maxResults?: number
-  ): Promise<Customer[]> {
-    const all: Customer[] = [];
+  ): Promise<T[]> {
+    const all: T[] = [];
     let cursor: string | undefined;
     do {
-      const { customers, nextCursor } = await this.listCustomersV3({ ...params, cursor });
-      all.push(...customers);
+      const page = await fetchPage(cursor);
+      all.push(...page.items);
       if (maxResults && all.length >= maxResults) {
         return all.slice(0, maxResults);
       }
-      cursor = nextCursor;
+      cursor = page.nextCursor;
     } while (cursor);
     return all;
   }
