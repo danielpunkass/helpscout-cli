@@ -51,18 +51,23 @@ Global flags go before the subcommand: `helpscout -p conversations threads 456`.
 ## Conversation numbers are not conversation ids
 
 The number a user quotes ("issue 27146"), and the number shown in the Help Scout UI, is **not**
-the id every command takes. Passing a number where an id belongs returns a bare 404. Resolve it
-first:
+the id that commands take. Many conversation commands (`view`, `threads`, `note`, `status`,
+`assign`, `add-tag`, `remove-tag`, `delete`, `draft-reply`) accept the ticket number prefixed
+with `#` and resolve it for you:
 
 ```bash
-helpscout conversations list --status all -q 'number:27146' -f id,number,subject,status
-# → {"conversations":[{"id":3379889773,"number":27146,...}]}
-helpscout -p conversations threads 3379889773
+helpscout -p conversations threads '#27146'
+helpscout conversations view '#27146' -f id,number,subject,status
+# → {"id":3379889773,"number":27146,...}
 ```
 
-`--status all` matters: `conversations list` defaults to active conversations only, so a lookup
-by number silently misses anything closed. A search with no matches prints just
-`{"page":{"number":1}}` — an empty page object means "not found", not "command failed".
+Quote it, because `#` starts a shell comment. `update`, `snooze`/`unsnooze`, `fields`/`set-field`,
+`update-thread` and the attachment commands take only the real id, so read it from `view` first. Passing a bare number where an id belongs returns a 404. If a
+conversation with that ticket number exists, the error carries a `hint` that names the real id.
+
+To look a number up through a list, use `--status all`. `conversations list` defaults to
+active conversations, so a lookup without it silently misses anything closed. A list with no
+matches prints just `{}`. An empty object means "not found", not "command failed".
 
 ## Common workflows
 
@@ -73,14 +78,16 @@ helpscout conversations list --status active -f id,number,subject,status
 # Volume snapshot rather than the full list
 helpscout conversations list --status active --summary
 
-# Search with Help Scout query syntax
-helpscout conversations list -q 'status:open customer:john@example.com'
+# Search (see "Searching" below for the syntax)
+helpscout conversations list --status all -q 'email:john@example.com'
+helpscout conversations list --status all -q 'body:"license key" AND tag:billing'
 
 # Read a thread history as plain text, including internal notes
 helpscout -p conversations threads 456 --include-notes
 
 # Find a customer, then open their record
-helpscout customers list --first-name John
+helpscout customers list --email john@example.com
+helpscout customers list -q 'firstName:John AND lastName:Smith'
 helpscout customers view 789
 ```
 
@@ -89,6 +96,37 @@ internal notes, or `--all` for line items, workflow entries, and other machinery
 
 Resolve a mailbox once with `helpscout mailboxes list` and reuse its id; set a default with
 `helpscout mailboxes set-default <id>` when the user works in a single inbox.
+
+## Searching
+
+`-q` uses Help Scout's v3 search syntax, which is strict. A malformed query fails with
+`400 "The search query is invalid"` rather than quietly returning everything.
+
+- Write each term as `field:value`, with no space after the colon. Quote values that contain
+  spaces: `subject:"license key"`.
+- Conversation fields: `subject`, `body`, `email` (the customer's whole address),
+  `contactId`, `companyId`, `tag`, `status`, `number`, `inboxId`, `assignedId`, `type`,
+  `createdAt`, `modifiedAt`.
+- Customer fields (`customers list -q`): `firstName`, `lastName`, `email`, `phone` (digits),
+  `background`, `createdAt`, `modifiedAt`.
+- Operators are uppercase `AND` / `OR` / `NOT` (customers: no `NOT`). They have no
+  precedence, so use parentheses when you mix them: `(tag:a OR tag:b) AND status:closed`.
+- Dates are ranges of full UTC timestamps: `createdAt:[2026-01-01T00:00:00Z TO *]`. Prefer
+  the `--created-since` / `--created-before` / `--modified-since` / `--modified-before` flags,
+  which build the range for you.
+- A bare word or `"quoted phrase"` is searched in subject and body (for customers: name,
+  email, or phone). Adjacent terms are AND-joined.
+- No wildcards, no partial words, and no domain match: `email:` needs a whole address. To
+  find a company's tickets, take `organizationId` from the customer record and search
+  `companyId:<id>`.
+- v2-era fields such as `customer:` and `mailboxid:` are rejected.
+- `--status`, `--mailbox`, `--tag` and `--assigned-to` combine with `-q`. A search without
+  `--status` and without its own `status:` clause covers active conversations only.
+
+Results are paged with a cursor. A response that has more results carries `nextCursor`; pass
+it back with `--cursor <value>` for the next page, or use `--all` to fetch every page (on
+`customers list`, combine with `--max N`). There are no page numbers. `customers list` covers
+every inbox, is always newest first, and takes no `--mailbox` or sort flags.
 
 ## Investigating customer-supplied files
 

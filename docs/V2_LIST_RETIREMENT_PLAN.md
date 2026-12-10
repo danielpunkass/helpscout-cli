@@ -1,6 +1,6 @@
 # Retirement of the v2 List Endpoints: Migration Plan
 
-**Drafted:** 2026-12-09 · **Status:** IMPLEMENTED on branch `v3-list-migration` (from `upstream/main`), 2026-12-09. Not yet merged. See **Implementation record** at the end.
+**Drafted:** 2026-12-09 · **Status:** IMPLEMENTED on branch `v3-list-migration` (from `upstream/main`) and merged into the fork's `main`, 2026-12-09. Not pushed. See **Implementation record** at the end.
 **Deadline:** **2027-03-01**. After that date `GET /v2/conversations` and `GET /v2/customers`
 return errors.
 **Trigger:** Help Scout email "[Action Needed] Update your Help Scout API integration by
@@ -283,11 +283,11 @@ daily-driver MCP setup before March 1.
 
 - `bun run format:check` already fails on the base commit. Only the new files were
   formatted.
-- When merging into the fork's `main`, three local commits need follow-up:
-  - The ticket-number hint (`584042b`) calls `findConversationByNumber` → `listConversations`
-    with a `query`. Switch it to `{ number, status: 'all' }`.
-  - `skill/SKILL.md` (`59513c6`) has v2-syntax examples (`-q 'status:open customer:…'`,
-    `-q 'number:27146'`). Prefer `#N` for lookups.
-  - The `bun run dev` fix (`e7015bf`) needs no changes.
+- Merged into the fork's `main` on 2026-12-09. The ticket-number 404 hint now uses List v3's
+  `number=` filter, and `skill/SKILL.md` documents the v3 search syntax, cursor paging, and
+  `#N` references.
+- **The installed skill is still on its old bundled binary (v2.8.3, which uses the v2 list
+  endpoints).** Rebuild it with `scripts/build-skill.ts` and reinstall it into
+  `~/.claude/skills/helpscout` before 2027-03-01.
 - Breaking surface: bump the version when releasing.
 - Upstream issue (stephendolan): not filed.
